@@ -45,7 +45,8 @@ func (s *Server) warmUp(ctx context.Context) {
 	read := func(fn func(*hub.Client) error) bool {
 		err := s.conn.doPriority(ctx, true, true, fn)
 		var ue *userError
-		return err == nil || !(errors.As(err, &ue) || errors.Is(err, ErrNoHub) || errors.Is(err, context.Canceled))
+		unreachable := errors.As(err, &ue) || errors.Is(err, ErrNoHub) || errors.Is(err, context.Canceled)
+		return err == nil || !unreachable
 	}
 	var devs, acts []*record.Entity
 	if !read(func(c *hub.Client) error {
