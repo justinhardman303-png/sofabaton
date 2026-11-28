@@ -21,7 +21,12 @@ first: the hub talks to one app at a time and stays silent to others.
   to add it to an iPhone's Home Screen. Off by default: Baton has no
   password of its own.
 - **idle_seconds**: how long Baton keeps the hub's connection when unused
-  (0 keeps it). While it holds it, the Sofabaton app cannot connect.
+  (default 120; 0 keeps it). While it holds it, the Sofabaton app cannot
+  connect.
+
+Baton remembers what the hub holds, so screens open quickly. After
+changing something from the Sofabaton app, tap ↻ (or Settings › Reload
+from the hub).
 
 ## Notes
 

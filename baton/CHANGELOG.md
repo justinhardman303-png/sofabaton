@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Much faster: Baton remembers what the hub said, so screens seen once
+  open at once, remotes load in the background, and key presses read
+  nothing first. Its own changes refresh it; ↻ reloads after changes
+  made from the Sofabaton app.
+- Keeps the hub's connection for 2 minutes unused (was 30 seconds), so
+  presses after a pause do not wait to reconnect.
+
 ## 0.2.0
 
 - Installs and updates download a ready-built image: nothing is compiled

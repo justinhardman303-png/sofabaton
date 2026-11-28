@@ -1,5 +1,5 @@
 name: Baton for Sofabaton
-version: "0.2.0"
+version: "0.3.0"
 slug: baton
 description: Control and configure a Sofabaton X1, X1S or X2 hub from Home Assistant, without the Sofabaton app.
 url: https://github.com/justinhardman303-png/sofabaton/tree/main/baton
@@ -20,7 +20,7 @@ panel_title: Sofabaton
 options:
   hub: ""
   lan_access: false
-  idle_seconds: 30
+  idle_seconds: 120
 schema:
   hub: str?
   lan_access: bool

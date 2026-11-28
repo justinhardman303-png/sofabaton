@@ -78,8 +78,11 @@ what else it removed.
 ## Good to know
 
 - A hub talks to one app at a time. Baton connects when you use it and
-  lets go after 30 seconds unused (`-idle`), so the Sofabaton app works
+  lets go after 2 minutes unused (`-idle`), so the Sofabaton app works
   in between; Settings › Disconnect now lets go at once.
+- Baton remembers what the hub holds (the hub answers slowly), and
+  refreshes it with its own changes; after changes made from the
+  Sofabaton app, tap ↻.
 - Start and Stop run the activity's start and stop sequences as the hub
   stores them (family 0x5F). Whether the hub then counts the activity as
   the current one, as when it is started from the remote, is not checked

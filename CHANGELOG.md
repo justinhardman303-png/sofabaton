@@ -14,7 +14,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   activities (devices and inputs, start and stop sequences, keys, macros,
   favorites), the order of both, backups and restores, each change shown
   as a plan before it is saved. `sbx serve -demo` runs it on a simulated
-  hub. See docs/app.md.
+  hub. See docs/app.md. It installs on Home Assistant OS as an app
+  (baton/). `hub.ReadCache` keeps the hub's answers to reads across
+  requests and connections, cleared by any write.
 
 - RF learning: `hub.Client.LearnRF` learns 433 and 315 MHz codes as the app
   does, `sbx learn -rf 433` adds one to a device, and profiles keep RF

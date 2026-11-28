@@ -38,15 +38,16 @@ type Options struct {
 	// Hub is the hub's address; invalid, the server uses the one saved
 	// in Config, else waits for the user to pick one.
 	Hub netip.Addr
-	// Dial connects to a hub; nil uses hub.Dial.
-	Dial func(ctx context.Context, addr netip.Addr) (*hub.Client, error)
+	// Dial connects to a hub with the options given (the server's read
+	// cache); nil uses hub.Dial.
+	Dial func(ctx context.Context, addr netip.Addr, opts hub.Options) (*hub.Client, error)
 	// Discover finds hubs; nil uses transport's discovery.
 	Discover func(ctx context.Context) ([]transport.Announcement, error)
 	// Config is the file the chosen hub is saved in; empty, it is not
 	// saved.
 	Config string
 	// Idle is how long the connection to the hub stays open without
-	// requests (default 30s); negative keeps it open.
+	// requests (default 2m); negative keeps it open.
 	Idle time.Duration
 	// Version is sbx's, shown in the app and written in backups.
 	Version string
@@ -61,6 +62,9 @@ type Server struct {
 	opts Options
 	conn *conn
 	mux  *http.ServeMux
+	// cache keeps the hub's answers across requests and connections: the
+	// hub answers slowly, and the views read the same things again.
+	cache *hub.ReadCache
 
 	mu   sync.Mutex
 	addr netip.Addr
@@ -83,9 +87,7 @@ type hubInfo struct {
 // New returns a server.
 func New(opts Options) *Server {
 	if opts.Dial == nil {
-		opts.Dial = func(ctx context.Context, addr netip.Addr) (*hub.Client, error) {
-			return hub.Dial(ctx, addr, hub.Options{})
-		}
+		opts.Dial = hub.Dial
 	}
 	if opts.Discover == nil {
 		opts.Discover = func(ctx context.Context) ([]transport.Announcement, error) {
@@ -94,9 +96,9 @@ func New(opts Options) *Server {
 		}
 	}
 	if opts.Idle == 0 {
-		opts.Idle = 30 * time.Second
+		opts.Idle = 2 * time.Minute
 	}
-	s := &Server{opts: opts, conn: newConn(nil, opts.Idle)}
+	s := &Server{opts: opts, conn: newConn(nil, opts.Idle), cache: &hub.ReadCache{}}
 	saved := s.loadConfig()
 	s.name = saved.Name
 	addr := opts.Hub
@@ -133,7 +135,7 @@ func (s *Server) useHub(addr netip.Addr) {
 // the address saved.
 func (s *Server) dial(ctx context.Context) (*hub.Client, error) {
 	addr := s.hubAddr()
-	c, err := s.opts.Dial(ctx, addr)
+	c, err := s.opts.Dial(ctx, addr, hub.Options{Cache: s.cache})
 	if err == nil {
 		s.remember(c)
 		return c, nil
@@ -162,7 +164,7 @@ func (s *Server) dial(ctx context.Context) (*hub.Client, error) {
 	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.conn.timeout)
 	defer cancel()
-	c, err2 := s.opts.Dial(cctx, match[0])
+	c, err2 := s.opts.Dial(cctx, match[0], hub.Options{Cache: s.cache})
 	if err2 != nil {
 		return nil, err
 	}
@@ -254,6 +256,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/discover", s.api(s.discover))
 	m.HandleFunc("POST /api/hub", s.api(s.setHub))
 	m.HandleFunc("POST /api/release", s.api(s.release))
+	m.HandleFunc("POST /api/refresh", s.api(s.refresh))
 	m.HandleFunc("GET /api/meta", s.api(s.meta))
 	m.HandleFunc("GET /api/overview", s.api(s.overview))
 
@@ -445,6 +448,7 @@ func (s *Server) setHub(r *http.Request) (any, error) {
 	s.mu.Lock()
 	if addr != s.addr {
 		s.name = "" // another hub: learn its name when it connects
+		s.cache.Clear()
 	}
 	s.mu.Unlock()
 	s.useHub(addr)
@@ -452,6 +456,13 @@ func (s *Server) setHub(r *http.Request) (any, error) {
 		return nil, fmt.Errorf("saving the hub's address: %w", err)
 	}
 	return s.status(r)
+}
+
+// refresh forgets what the hub said, so the next views read it again:
+// for changes made from another app.
+func (s *Server) refresh(*http.Request) (any, error) {
+	s.cache.Clear()
+	return nil, nil
 }
 
 func (s *Server) release(*http.Request) (any, error) {

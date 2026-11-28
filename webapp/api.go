@@ -165,23 +165,31 @@ type labels struct {
 }
 
 func newLabels(ctx context.Context, c *hub.Client) (*labels, error) {
-	l := &labels{ctx: ctx, c: c, names: map[byte]string{}, acts: map[byte]bool{}, commands: map[byte][]*record.Command{}, macros: map[byte][]*record.Macro{}}
-	devs, err := c.Devices(ctx)
-	if err != nil {
-		return nil, err
-	}
-	acts, err := c.Activities(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range devs {
-		l.names[e.ID] = e.Name
-	}
-	for _, e := range acts {
-		l.names[e.ID], l.acts[e.ID] = e.Name, true
-	}
-	return l, nil
+	return &labels{ctx: ctx, c: c, commands: map[byte][]*record.Command{}, macros: map[byte][]*record.Macro{}}, nil
 }
+
+// load reads the names of the hub's devices and activities, once: a key
+// press needs them only to say what ran.
+func (l *labels) load() {
+	if l.names != nil {
+		return
+	}
+	l.names, l.acts = map[byte]string{}, map[byte]bool{}
+	if devs, err := l.c.Devices(l.ctx); err == nil {
+		for _, e := range devs {
+			l.names[e.ID] = e.Name
+		}
+	}
+	if acts, err := l.c.Activities(l.ctx); err == nil {
+		for _, e := range acts {
+			l.names[e.ID], l.acts[e.ID] = e.Name, true
+		}
+	}
+}
+
+func (l *labels) name(id byte) string { l.load(); return l.names[id] }
+
+func (l *labels) activity(id byte) bool { l.load(); return l.acts[id] }
 
 func (l *labels) cmds(dev byte) []*record.Command {
 	if cs, ok := l.commands[dev]; ok {
@@ -232,16 +240,16 @@ func (l *labels) press(entity byte, p record.Press) string {
 	}
 	if c := l.command(p.Device, p.Command); c != nil {
 		if p.Device != entity {
-			return l.names[p.Device] + ": " + c.Label
+			return l.name(p.Device) + ": " + c.Label
 		}
 		return c.Label
 	}
 	for _, e := range []byte{p.Device, entity} {
 		if m := l.macro(e, p.Command); m != nil {
-			return macroName(m, l.acts[e])
+			return macroName(m, l.activity(e))
 		}
 	}
-	return fmt.Sprintf("%s: command %d", l.names[p.Device], p.Command)
+	return fmt.Sprintf("%s: command %d", l.name(p.Device), p.Command)
 }
 
 func macroName(m *record.Macro, activity bool) string {
@@ -382,7 +390,7 @@ func (s *Server) press(r *http.Request) (any, error) {
 			if m == nil {
 				return fmt.Errorf("%w: %d has no macro %d", errNotFound, eid, *req.Macro)
 			}
-			ran = macroName(m, l.acts[eid])
+			ran = macroName(m, l.activity(eid))
 			return runMacro(ctx, c, eid, m)
 		case req.Button != "":
 			b, err := record.ParseButton(req.Button)

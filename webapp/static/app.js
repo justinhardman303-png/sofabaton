@@ -145,6 +145,7 @@ async function loadRemote(id, force) {
 }
 
 function invalidate() {
+  S.prefetched = false;
   S.overview = null;
   S.remotes.clear();
 }
@@ -191,6 +192,33 @@ function errorView(v, e, retry) {
     h('div', { class: 'btns' },
       h('button', { class: 'btn primary', onclick: retry }, 'Try again'),
       h('a', { class: 'btn', href: '#/settings' }, 'Settings')));
+}
+
+// refreshBtn reloads everything from the hub, for changes made from
+// another app.
+function refreshBtn(cls = 'bar-btn') {
+  return h('button', { class: cls, 'aria-label': 'Reload from the hub', title: 'Reload from the hub', onclick: async () => {
+    try {
+      await api('POST', 'refresh');
+      invalidate();
+      S.prefetched = false;
+      toast('Reloading from the hub…');
+      route();
+    } catch (e) { showError(e); }
+  } }, cls === 'bar-btn' ? '↻' : 'Reload from the hub');
+}
+
+// prefetch loads every activity's and device's remote in the
+// background, one at a time, so opening one is instant. It pauses while
+// keys are being pressed, which go first.
+async function prefetch(ov) {
+  if (S.prefetched) return;
+  S.prefetched = true;
+  for (const e of [...ov.activities, ...ov.devices]) {
+    if (S.remotes.has(e.id)) continue;
+    while (Date.now() - (S.pressedAt || 0) < 5000) await new Promise((r) => setTimeout(r, 1000));
+    try { await loadRemote(e.id); } catch { S.prefetched = false; return; }
+  }
 }
 
 // ---------- routing ----------
@@ -251,6 +279,7 @@ function demoBanner(v) {
 
 async function viewActivities() {
   const v = frame({ title: 'Activities', tab: 'activities', right: [
+    refreshBtn(),
     h('button', { class: 'bar-btn', onclick: () => go('#/order/activities') }, 'Order'),
     h('button', { class: 'bar-btn strong', onclick: () => go('#/new/activity'), 'aria-label': 'New activity' }, '+'),
   ] });
@@ -258,6 +287,7 @@ async function viewActivities() {
   try {
     await loadMeta();
     const ov = await loadOverview(true);
+    prefetch(ov);
     v.replaceChildren();
     demoBanner(v);
     if (!ov.activities.length) {
@@ -290,6 +320,7 @@ async function runMacro(entity, macro, msg) {
 
 async function viewDevices() {
   const v = frame({ title: 'Devices', tab: 'devices', right: [
+    refreshBtn(),
     h('button', { class: 'bar-btn', onclick: () => go('#/order/devices') }, 'Order'),
     h('button', { class: 'bar-btn strong', onclick: () => go('#/new/device'), 'aria-label': 'New device' }, '+'),
   ] });
@@ -297,6 +328,7 @@ async function viewDevices() {
   try {
     await loadMeta();
     const ov = await loadOverview(true);
+    prefetch(ov);
     v.replaceChildren();
     demoBanner(v);
     if (!ov.devices.length) {
@@ -350,7 +382,9 @@ async function viewRemote(id) {
   let r;
   try {
     await loadMeta();
-    r = await loadRemote(id, true);
+    // What was shown before comes at once; it is read again only when
+    // not loaded yet (the server keeps the hub's answers too).
+    r = await loadRemote(id);
   } catch (e) { errorView(v, e, () => viewRemote(id)); return; }
   const backTo = r.activity ? '#/activities' : '#/devices';
   frame({
@@ -361,6 +395,7 @@ async function viewRemote(id) {
   const keys = new Map(r.keys.map((k) => [k.button, k]));
 
   const sendKey = async (btn, el, long) => {
+    S.pressedAt = Date.now();
     el.classList.add('flash');
     const t0 = Date.now();
     try {
@@ -1333,8 +1368,12 @@ async function viewSettings() {
     found,
     h('h2', {}, 'Using the official app too'),
     h('div', { class: 'card' },
-      h('p', { style: 'margin-top:0' }, 'The hub talks to one app at a time. Baton lets go of it after 30 seconds unused; or let go now:'),
+      h('p', { style: 'margin-top:0' }, 'The hub talks to one app at a time. Baton lets go of it after 2 minutes unused; or let go now:'),
       h('button', { class: 'btn', onclick: async () => { try { await api('POST', 'release'); toast('Disconnected: the Sofabaton app can connect now'); } catch (e) { showError(e); } } }, 'Disconnect now')),
+    h('h2', {}, 'Changed something in the Sofabaton app?'),
+    h('div', { class: 'card' },
+      h('p', { style: 'margin-top:0' }, 'Baton remembers what the hub holds so screens open quickly, and keeps it up to date with its own changes. After changing things from the Sofabaton app, reload it from the hub:'),
+      refreshBtn('btn')),
     h('h2', {}, 'Install on iPhone or iPad'),
     h('div', { class: 'card' }, h('p', { style: 'margin:0' }, 'In Safari, tap Share, then “Add to Home Screen”. Baton then opens full screen like an app. The computer running sbx serve must stay on.')));
 

@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/brunoga/sofabaton/hub"
 	"github.com/brunoga/sofabaton/hubsim"
 	"github.com/brunoga/sofabaton/profile"
 	"github.com/brunoga/sofabaton/record"
+	"github.com/brunoga/sofabaton/session"
 	"github.com/brunoga/sofabaton/templates"
 	"github.com/brunoga/sofabaton/transport"
+	"github.com/brunoga/sofabaton/wire"
 )
 
 // DemoAddr is the address the demo hub is given: one of the
@@ -46,6 +49,17 @@ power_off:
   - power off: Receiver
 `
 
+// demoLatency, set by tests, has the demo hub take that long to take
+// each frame, as a real hub does.
+var demoLatency time.Duration
+
+type slowConn struct{ session.FrameConn }
+
+func (s slowConn) WriteFrame(f wire.Frame) error {
+	time.Sleep(demoLatency)
+	return s.FrameConn.WriteFrame(f)
+}
+
 // Demo returns options for a server of a simulated X2 hub, made from
 // sbx's device templates: a receiver, a projector and a media player, and
 // an activity with them. Changes stay in memory.
@@ -55,10 +69,14 @@ func Demo(ctx context.Context, opts Options) (Options, error) {
 	if code, err := (record.RawIR{Carrier: 38000, Timings: []uint32{9000, 4500, 560, 560, 560, 1690, 560, 40000}}).Encode(); err == nil {
 		m.Learned = code
 	}
-	dial := func(ctx context.Context, _ netip.Addr) (*hub.Client, error) {
-		return hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(m)), hub.Options{})
+	dial := func(ctx context.Context, _ netip.Addr, o hub.Options) (*hub.Client, error) {
+		var conn session.FrameConn = hubsim.Pipe(hubsim.FromModel(m))
+		if demoLatency > 0 {
+			conn = slowConn{conn}
+		}
+		return hub.Open(ctx, conn, o)
 	}
-	c, err := dial(ctx, DemoAddr)
+	c, err := dial(ctx, DemoAddr, hub.Options{})
 	if err != nil {
 		return opts, err
 	}
