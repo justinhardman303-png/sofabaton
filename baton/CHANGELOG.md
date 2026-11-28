@@ -2,6 +2,10 @@
 
 ## 0.3.1
 
+- Opening an activity's editor reads only that activity and its devices'
+  names (it read every device's whole remote before).
+- After you open Baton, it reads the whole hub into memory in the
+  background, a little at a time, so editors and remotes open at once.
 - What you tap goes before the remotes loading in the background.
 - A page left before it loaded no longer keeps the hub busy.
 - Requests that take over 2 seconds are logged, to see how slow the hub is.

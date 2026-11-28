@@ -74,6 +74,10 @@ type Server struct {
 	// info is the identity of the hub last connected to, for the status
 	// while a long change holds the connection.
 	info *hubInfo
+	// warming and warmed: a warm-up of the cache running, and when the
+	// last ended (see warm).
+	warming bool
+	warmed  time.Time
 }
 
 // hubInfo is a hub's identity as the app shows it.
@@ -265,6 +269,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/entities/{id}/sync", s.api(s.sync))
 
 	m.HandleFunc("GET /api/devices/{id}/profile", s.api(s.deviceProfile))
+	m.HandleFunc("GET /api/devices/{id}/names", s.api(s.names))
 	m.HandleFunc("POST /api/devices/{id}/plan", s.api(s.devicePlan))
 	m.HandleFunc("POST /api/devices/{id}/apply", s.api(s.deviceApply))
 	m.HandleFunc("POST /api/devices", s.api(s.deviceCreate))
