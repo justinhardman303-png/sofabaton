@@ -74,7 +74,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	srv := webapp.New(opts)
 	defer func() { _ = srv.Close() }()
 
-	ln, err := net.Listen("tcp", *listen)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", *listen)
 	if err != nil {
 		return err
 	}
@@ -93,7 +94,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = hs.Shutdown(sctx)
 	}()
@@ -116,7 +117,7 @@ const haNetworks = "172.30.32.0/23,127.0.0.1/32"
 // readHAOptions applies the Home Assistant app's options: the hub, the
 // idle time, and, without lan_access, serving only Home Assistant.
 func readHAOptions(file string, hubAddr *string, idle *time.Duration, allow *string) error {
-	data, err := os.ReadFile(file)
+	data, err := os.ReadFile(file) //nolint:gosec // G304: the file -ha-options names
 	if err != nil {
 		return err
 	}
