@@ -44,6 +44,11 @@ sbx serve                 # then open http://<this computer>:8080
 sbx serve -demo           # try it on a simulated hub
 ```
 
+On **Home Assistant OS** (a Green, a Yellow…) it installs as an app that
+shows up in the sidebar: Settings › Apps › App store › ⋮ › Repositories,
+add `https://github.com/justinhardman303-png/sofabaton#claude/keen-cori-1vtprz`,
+then install **Baton for Sofabaton** ([baton/DOCS.md](baton/DOCS.md)).
+
 It runs activities and every key, command and macro, and edits devices
 and activities, including start and stop sequences, with a review of
 each change before it is saved. [docs/app.md](docs/app.md) has the

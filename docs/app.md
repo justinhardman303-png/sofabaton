@@ -45,7 +45,7 @@ network: allow it.
 The repository is also a Home Assistant app repository: the `baton` app
 runs `sbx serve` on Home Assistant OS (a Green, a Yellow, a Raspberry
 Pi…) and puts it in the sidebar. In Home Assistant: Settings › Apps ›
-App store › ⋮ › Repositories, add this repository's URL, then install
+App store › ⋮ › Repositories, add `https://github.com/justinhardman303-png/sofabaton#claude/keen-cori-1vtprz`, then install
 **Baton for Sofabaton**. See [baton/DOCS.md](../baton/DOCS.md).
 
 ## What it does
