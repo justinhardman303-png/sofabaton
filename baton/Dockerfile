@@ -18,5 +18,9 @@ LABEL io.hass.type="addon" io.hass.version="${BUILD_VERSION}" \
       org.opencontainers.image.description="Baton for Sofabaton, a Home Assistant app" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /sbx /usr/local/bin/sbx
+# Home Assistant restarts the app when this fails (busybox's wget; the
+# app always serves 127.0.0.1).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:8767/api/meta || exit 1
 # The hub the app picks is kept in /data, which survives updates.
 CMD ["/usr/local/bin/sbx", "serve", "-listen", ":8767", "-config", "/data/serve.json", "-ha-options", "/data/options.json", "-v"]

@@ -9,8 +9,6 @@ arch:
   - aarch64
   - amd64
 init: false
-startup: application
-boot: auto
 # The hub connects back to the app (TCP 8200-8263) and is found by UDP
 # broadcast, so the app shares the host's network.
 host_network: true
@@ -19,8 +17,6 @@ ingress_port: 8767
 ingress_stream: true
 panel_icon: mdi:remote-tv
 panel_title: Sofabaton
-# Restarted if it stops answering.
-watchdog: tcp://[HOST]:[PORT:8767]
 options:
   hub: ""
   lan_access: false
