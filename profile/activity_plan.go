@@ -188,14 +188,33 @@ func (r resolver) ordinal(dev byte, input string) (byte, error) {
 	if input == "" {
 		return 0, nil
 	}
-	cmd, err := r.command(dev, input)
-	if err != nil {
-		return 0, err
-	}
-	if in := r.st.Inputs[dev]; in != nil {
+	in := r.st.Inputs[dev]
+	if in != nil {
+		if cmd, err := r.command(dev, input); err == nil {
+			for _, e := range in.Entries {
+				if e.Command == cmd.ID && e.Command != 0 {
+					return e.Ordinal, nil
+				}
+			}
+		}
+		// An input stored with a code of its own goes by its label (see
+		// inputName).
 		for _, e := range in.Entries {
-			if e.Command == cmd.ID {
+			if e.Label == input {
 				return e.Ordinal, nil
+			}
+		}
+		for _, e := range in.Entries {
+			if strings.EqualFold(strings.TrimSpace(e.Label), strings.TrimSpace(input)) {
+				return e.Ordinal, nil
+			}
+		}
+		var n byte
+		if _, err := fmt.Sscanf(input, "input %d", &n); err == nil {
+			for _, e := range in.Entries {
+				if e.Ordinal == n {
+					return e.Ordinal, nil
+				}
 			}
 		}
 	}

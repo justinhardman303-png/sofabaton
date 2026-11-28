@@ -2,6 +2,9 @@
 
 ## 0.3.1
 
+- Fixed: an activity with a device whose inputs the Sofabaton app stored
+  with their own codes (a soundbar from its catalog, say) could not be
+  saved ("has no command #0"). Such inputs now go by their names.
 - Opening an activity's editor reads only that activity and its devices'
   names (it read every device's whole remote before).
 - After you open Baton, it reads the whole hub into memory in the

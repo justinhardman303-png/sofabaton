@@ -388,7 +388,7 @@ func ActivityFromHub(st *ActivityState) (*Activity, error) {
 			}
 			for _, e := range in.Entries {
 				if e.Ordinal == s.Duration {
-					inputs[s.Device] = command(s.Device, e.Command)
+					inputs[s.Device] = inputName(st.Commands[s.Device], e)
 				}
 			}
 		}
@@ -447,6 +447,22 @@ func ActivityFromHub(st *ActivityState) (*Activity, error) {
 		a.Favorites = append(a.Favorites, device(f.Press.Device)+": "+command(f.Press.Device, f.Press.Command))
 	}
 	return a, nil
+}
+
+// inputName names an input as a profile does: by the command it sends,
+// or, for an input the app stored with a code of its own (no command of
+// the device's, as the X2 app does for a catalog device's inputs), by its
+// label, else as "input N" by its ordinal.
+func inputName(cmds []*record.Command, e record.InputEntry) string {
+	for _, c := range cmds {
+		if c.ID == e.Command && e.Command != 0 {
+			return c.Label
+		}
+	}
+	if strings.TrimSpace(e.Label) != "" {
+		return e.Label
+	}
+	return fmt.Sprintf("input %d", e.Ordinal)
 }
 
 // Validate checks that the activity has a name and devices, and that its
