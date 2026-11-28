@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+- Fixed: saving an activity rewrote its start and stop sequences even
+  when they were unchanged, because the Sofabaton app stores their steps
+  in a different (equivalent) layout. Steps are now compared by what
+  they do, so only what you changed is written.
+
 ## 0.3.1
 
 - Fixed: an activity with a device whose inputs the Sofabaton app stored
