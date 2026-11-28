@@ -2,6 +2,9 @@
 
 ## 0.3.2
 
+- The editors no longer jump to the top of the page on every change: the
+  page stays where it was, and a row moved up or down stays under your
+  finger, highlighted, so ▲ can be tapped again and again.
 - Fixed: saving an activity rewrote its start and stop sequences even
   when they were unchanged, because the Sofabaton app stores their steps
   in a different (equivalent) layout. Steps are now compared by what
