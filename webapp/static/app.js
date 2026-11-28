@@ -42,7 +42,7 @@ async function api(method, path, body, opts = {}) {
   const timer = setTimeout(() => ctl.abort(), opts.timeout || 60000);
   let res;
   try {
-    const init = { method, signal: ctl.signal, headers: {} };
+    const init = { method, signal: ctl.signal, headers: opts.background ? { 'X-Baton-Background': '1' } : {} };
     if (body !== undefined) {
       if (body instanceof Blob || typeof body === 'string') init.body = body;
       else { init.body = JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; }
@@ -139,8 +139,11 @@ async function loadOverview(force) {
   return S.overview;
 }
 
-async function loadRemote(id, force) {
-  if (!S.remotes.has(id) || force) S.remotes.set(id, await api('GET', `entities/${id}/remote`, undefined, { timeout: 45000 }));
+async function loadRemote(id, force, background) {
+  if (!S.remotes.has(id) || force) {
+    const r = await api('GET', `entities/${id}/remote`, undefined, { timeout: background ? 300000 : 45000, background });
+    S.remotes.set(id, r);
+  }
   return S.remotes.get(id);
 }
 
@@ -217,7 +220,7 @@ async function prefetch(ov) {
   for (const e of [...ov.activities, ...ov.devices]) {
     if (S.remotes.has(e.id)) continue;
     while (Date.now() - (S.pressedAt || 0) < 5000) await new Promise((r) => setTimeout(r, 1000));
-    try { await loadRemote(e.id); } catch { S.prefetched = false; return; }
+    try { await loadRemote(e.id, false, true); } catch { S.prefetched = false; return; }
   }
 }
 
@@ -983,13 +986,19 @@ function keyGrid(vv, buttons, options) {
 
 const STEP = { command: 0, wait: 1, on: 2, off: 3, input: 4 };
 
-async function deviceInfos(names) {
-  // The commands, macros and inputs of the hub's devices, for the pickers.
+// namesFor adds to infos the commands and inputs of the named devices it
+// lacks, for the pickers: two quick reads a device.
+async function namesFor(infos, names) {
   const ov = await loadOverview();
-  const infos = {};
-  await Promise.all(ov.devices.filter((d) => !names || names.some((n) => eqi(n, d.name))).map(async (d) => {
-    try { infos[d.name] = await loadRemote(d.id); } catch (e) { infos[d.name] = { commands: [], inputs: [], macros: [] }; }
-  }));
+  for (const n of names) {
+    if (Object.keys(infos).some((k) => eqi(k, n))) continue;
+    const d = ov.devices.find((x) => eqi(x.name, n));
+    if (!d) continue;
+    try {
+      const r = await api('GET', `devices/${d.id}/names`, undefined, { timeout: 45000 });
+      infos[d.name] = { commands: r.commands.map((label) => ({ label })), inputs: r.inputs };
+    } catch (e) { infos[d.name] = { commands: [], inputs: [] }; }
+  }
   return infos;
 }
 
@@ -1035,11 +1044,16 @@ async function editActivity(id, preset) {
   const back = isNew ? '#/activities' : `#/remote/${id}`;
   const v = frame({ title: isNew ? 'New activity' : 'Edit activity', back, backLabel: 'Cancel', tab: 'activities' });
   skeleton(v, 6);
-  let view; let infos;
+  let view; let infos; let allDevices = [];
   try {
     await loadMeta();
     view = preset || await api('GET', `activities/${id}/profile`, undefined, { timeout: 120000 });
-    infos = await deviceInfos();
+    // The editor gets its devices' commands and inputs with the activity;
+    // other devices' are read when one is added.
+    infos = {};
+    for (const [n, x] of Object.entries(view.devices || {})) infos[n] = { commands: x.commands.map((label) => ({ label })), inputs: x.inputs };
+    await namesFor(infos, view.profile.Devices.map((m) => m.Device));
+    allDevices = (await loadOverview()).devices.map((d) => d.name);
   } catch (e) { errorView(v, e, () => editActivity(id, preset)); return; }
   const original = clone(view.profile);
   const st = { a: clone(view.profile), yaml: view.yaml, yamlDirty: false, tab: isNew ? 'devices' : 'start' };
@@ -1117,10 +1131,11 @@ async function editActivity(id, preset) {
           ins.length ? selectEl([{ value: '', label: 'Don\'t switch' }, ...ins.map((x) => ({ value: x, label: x }))], m.Input || '', (x) => { m.Input = x; syncInputSteps(a); redraw(); })
             : h('span', { class: 'sub', style: 'color:var(--muted);font-size:13px' }, 'This device has no inputs set up')));
     })));
-    const others = Object.keys(infos).filter((n) => !devNames().some((x) => eqi(x, n)));
+    const others = allDevices.filter((n) => !devNames().some((x) => eqi(x, n)));
     if (others.length) {
-      vv.append(h('div', { class: 'btns' }, selectEl([{ value: '', label: '+ Add a device…' }, ...others.map((n) => ({ value: n, label: n }))], '', (x) => {
+      vv.append(h('div', { class: 'btns' }, selectEl([{ value: '', label: '+ Add a device…' }, ...others.map((n) => ({ value: n, label: n }))], '', async (x) => {
         if (!x) return;
+        await busy(`Reading ${x}'s commands…`, () => namesFor(infos, [x]));
         a.Devices.push({ Device: x, Input: '' });
         a.PowerOn.unshift({ Kind: STEP.on, Device: x, Command: '', Seconds: 0, Hold: 0 });
         a.PowerOff.push({ Kind: STEP.off, Device: x, Command: '', Seconds: 0, Hold: 0 });

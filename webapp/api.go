@@ -128,6 +128,9 @@ func (s *Server) overview(r *http.Request) (any, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		s.warm()
+	}
 	return res, err
 }
 
@@ -848,7 +851,13 @@ func (s *Server) activityProfile(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var res profileView
+	var res struct {
+		profileView
+		// Devices are the commands and inputs of the activity's
+		// devices, by name, for the editor's pickers: read with the
+		// activity, so the editor needs nothing more.
+		Devices map[string]deviceNames `json:"devices"`
+	}
 	err = s.read(r, func(ctx context.Context, c *hub.Client) error {
 		if _, err := activity(ctx, c, aid); err != nil {
 			return err
@@ -861,8 +870,58 @@ func (s *Server) activityProfile(r *http.Request) (any, error) {
 		if err != nil {
 			return err
 		}
-		res, err = activityView(a)
-		return err
+		if res.profileView, err = activityView(a); err != nil {
+			return err
+		}
+		res.Devices = map[string]deviceNames{}
+		for id, name := range st.Names {
+			if cmds, ok := st.Commands[id]; ok {
+				res.Devices[name] = namesOf(cmds, st.Inputs[id])
+			}
+		}
+		return nil
+	})
+	return res, err
+}
+
+// deviceNames are a device's commands and inputs, for pickers.
+type deviceNames struct {
+	Commands []string `json:"commands"`
+	Inputs   []string `json:"inputs"`
+}
+
+func namesOf(cmds []*record.Command, in *record.Inputs) deviceNames {
+	n := deviceNames{Commands: []string{}, Inputs: []string{}}
+	for _, c := range cmds {
+		n.Commands = append(n.Commands, c.Label)
+	}
+	if in != nil {
+		for _, e := range in.Entries {
+			n.Inputs = append(n.Inputs, e.Label)
+		}
+	}
+	return n
+}
+
+// names is a device's commands and inputs: two reads, where its remote
+// takes more.
+func (s *Server) names(r *http.Request) (any, error) {
+	did, err := id(r)
+	if err != nil {
+		return nil, err
+	}
+	var res deviceNames
+	err = s.read(r, func(ctx context.Context, c *hub.Client) error {
+		cmds, err := c.Commands(ctx, did)
+		if err != nil && !errors.Is(err, hub.ErrNotFound) {
+			return err
+		}
+		in, err := c.Inputs(ctx, did)
+		if err != nil && !errors.Is(err, hub.ErrNotFound) {
+			return err
+		}
+		res = namesOf(cmds, in)
+		return nil
 	})
 	return res, err
 }

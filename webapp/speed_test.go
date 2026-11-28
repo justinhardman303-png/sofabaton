@@ -37,3 +37,41 @@ func TestCachedViewsAreFast(t *testing.T) {
 	press := timed("POST", "entities/101/press", map[string]any{"button": "Vol+"})
 	t.Logf("press: %v", press.Round(time.Millisecond))
 }
+
+// After the overview, the whole hub is read into the cache in the
+// background: a device's editor and an activity's then open at once.
+func TestWarmUp(t *testing.T) {
+	opts, err := Demo(context.Background(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	demoLatency = 5 * time.Millisecond
+	t.Cleanup(func() { demoLatency = 0 })
+	s := New(opts)
+	ts := httptest.NewServer(s)
+	defer ts.Close()
+	defer s.Close()
+	call(t, ts, "GET", "overview", nil, nil)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		s.mu.Lock()
+		done := !s.warming && !s.warmed.IsZero()
+		s.mu.Unlock()
+		if done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the warm-up did not end")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, p := range []string{"devices/2/profile", "activities/101/profile", "entities/3/remote"} {
+		start := time.Now()
+		if c := call(t, ts, "GET", p, nil, nil); c != 200 {
+			t.Fatalf("%s: %d", p, c)
+		}
+		if d := time.Since(start); d > 100*time.Millisecond {
+			t.Errorf("%s took %v after the warm-up", p, d)
+		}
+	}
+}

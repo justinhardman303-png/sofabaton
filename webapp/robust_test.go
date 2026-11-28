@@ -114,3 +114,39 @@ func TestStatusWhileBusy(t *testing.T) {
 		t.Fatalf("status %+v after %v", st, time.Since(start))
 	}
 }
+
+// What a person asks for goes before background requests, and a request
+// whose page has gone never reaches the hub.
+func TestPriority(t *testing.T) {
+	k := newConn(func(ctx context.Context) (*hub.Client, error) {
+		return hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(simModel())), hub.Options{})
+	}, 0)
+	defer k.close()
+	ctx := context.Background()
+	hold, release := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = k.do(ctx, false, func(*hub.Client) error { close(hold); <-release; return nil })
+	}()
+	<-hold
+	order := make(chan string, 2)
+	go func() {
+		_ = k.doPriority(ctx, true, true, func(*hub.Client) error { order <- "background"; return nil })
+	}()
+	time.Sleep(100 * time.Millisecond) // the background request is waiting first
+	go func() {
+		_ = k.do(ctx, true, func(*hub.Client) error { order <- "foreground"; return nil })
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	if first := <-order; first != "foreground" {
+		t.Fatalf("%s went first", first)
+	}
+	<-order
+
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	ran := false
+	if err := k.do(gone, true, func(*hub.Client) error { ran = true; return nil }); !errors.Is(err, context.Canceled) || ran {
+		t.Fatalf("a request whose page had gone: %v, ran %v", err, ran)
+	}
+}
