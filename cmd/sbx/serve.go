@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,8 +32,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	config := fs.String("config", "", "file to save the chosen hub in (default in the user's config directory)")
 	verbose := fs.Bool("v", false, "log failed requests")
 	allow := fs.String("allow", "", "serve only clients from these networks (comma-separated, e.g. 172.30.32.0/23); default: everyone")
+	haOptions := fs.String("ha-options", "", "read hub, lan_access and idle_seconds from this JSON file (the Home Assistant app's options)")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *haOptions != "" {
+		if err := readHAOptions(*haOptions, hubFlag, idle, allow); err != nil {
+			return err
+		}
 	}
 	opts := webapp.Options{Version: version, Idle: *idle, Config: *config}
 	if *idle == 0 {
@@ -98,6 +105,37 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintln(stdout, "open it in Safari on an iPhone or iPad and use Share > Add to Home Screen; ctrl-C stops it")
 	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	return nil
+}
+
+// haNetworks are the networks Home Assistant's ingress proxy and
+// Supervisor reach an app from.
+const haNetworks = "172.30.32.0/23,127.0.0.1/32"
+
+// readHAOptions applies the Home Assistant app's options: the hub, the
+// idle time, and, without lan_access, serving only Home Assistant.
+func readHAOptions(file string, hubAddr *string, idle *time.Duration, allow *string) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	var o struct {
+		Hub         string `json:"hub"`
+		LANAccess   bool   `json:"lan_access"`
+		IdleSeconds *int   `json:"idle_seconds"`
+	}
+	if err := json.Unmarshal(data, &o); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	if h := strings.TrimSpace(o.Hub); h != "" {
+		*hubAddr = h
+	}
+	if o.IdleSeconds != nil && *o.IdleSeconds >= 0 {
+		*idle = time.Duration(*o.IdleSeconds) * time.Second
+	}
+	if !o.LANAccess && *allow == "" {
+		*allow = haNetworks
 	}
 	return nil
 }

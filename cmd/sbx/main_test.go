@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"net/http"
 	"net/http/httptest"
@@ -710,5 +711,19 @@ func TestAllowOnly(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("%s: %d, want %d", addr, w.Code, want)
 		}
+	}
+}
+
+func TestHAOptions(t *testing.T) {
+	f := t.TempDir() + "/options.json"
+	if err := os.WriteFile(f, []byte(`{"hub": " 192.168.1.5 ", "lan_access": false, "idle_seconds": 0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hub, idle, allow := "", 30*time.Second, ""
+	if err := readHAOptions(f, &hub, &idle, &allow); err != nil {
+		t.Fatal(err)
+	}
+	if hub != "192.168.1.5" || idle != 0 || allow != haNetworks {
+		t.Fatalf("hub %q idle %v allow %q", hub, idle, allow)
 	}
 }
