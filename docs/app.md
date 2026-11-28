@@ -40,6 +40,14 @@ To start it with the Mac, a launch agent is enough: save as
 The first time, macOS asks whether sbx may find devices on the local
 network: allow it.
 
+## On Home Assistant
+
+The repository is also a Home Assistant app repository: the `baton` app
+runs `sbx serve` on Home Assistant OS (a Green, a Yellow, a Raspberry
+Pi…) and puts it in the sidebar. In Home Assistant: Settings › Apps ›
+App store › ⋮ › Repositories, add this repository's URL, then install
+**Baton for Sofabaton**. See [baton/DOCS.md](../baton/DOCS.md).
+
 ## What it does
 
 - **Activities**: Start and Stop each one, and its remote: every key it

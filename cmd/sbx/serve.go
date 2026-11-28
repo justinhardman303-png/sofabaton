@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/brunoga/sofabaton/hub"
@@ -29,6 +30,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	demo := fs.Bool("demo", false, "serve a simulated hub with sample devices, to try the app without a hub; changes stay in memory")
 	config := fs.String("config", "", "file to save the chosen hub in (default in the user's config directory)")
 	verbose := fs.Bool("v", false, "log failed requests")
+	allow := fs.String("allow", "", "serve only clients from these networks (comma-separated, e.g. 172.30.32.0/23); default: everyone")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -69,7 +71,19 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	var handler http.Handler = srv
+	if *allow != "" {
+		var nets []netip.Prefix
+		for _, a := range strings.Split(*allow, ",") {
+			p, err := netip.ParsePrefix(strings.TrimSpace(a))
+			if err != nil {
+				return fmt.Errorf("-allow: %w", err)
+			}
+			nets = append(nets, p)
+		}
+		handler = allowOnly(nets, srv)
+	}
+	hs := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -86,6 +100,21 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// allowOnly serves only clients whose address is in nets.
+func allowOnly(nets []netip.Prefix, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+			for _, n := range nets {
+				if n.Contains(ap.Addr().Unmap()) {
+					h.ServeHTTP(w, r)
+					return
+				}
+			}
+		}
+		http.Error(w, "not allowed from this address", http.StatusForbidden)
+	})
 }
 
 // appURLs are the addresses the app can be opened at from other devices.
