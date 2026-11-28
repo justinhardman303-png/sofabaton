@@ -27,6 +27,6 @@ first: the hub talks to one app at a time and stays silent to others.
 
 - The app shares the host's network: the hub connects back to it on TCP
   ports 8200-8263, and is found by UDP broadcast on 8100-8102.
-- Installing builds Baton from source on your Home Assistant, which takes
-  a few minutes.
+- If the hub gets a new IP address from your router, Baton finds it again
+  by its name.
 - Changes are written to X2 hubs only; X1 and X1S hubs can be viewed.

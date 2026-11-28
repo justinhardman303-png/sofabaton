@@ -1,8 +1,10 @@
 name: Baton for Sofabaton
-version: "0.1.0"
+version: "0.2.0"
 slug: baton
 description: Control and configure a Sofabaton X1, X1S or X2 hub from Home Assistant, without the Sofabaton app.
-url: https://github.com/justinhardman303-png/sofabaton/tree/claude/keen-cori-1vtprz/baton
+url: https://github.com/justinhardman303-png/sofabaton/tree/main/baton
+# Built and published by .github/workflows/baton.yml; installs download it.
+image: ghcr.io/justinhardman303-png/baton-{arch}
 arch:
   - aarch64
   - amd64
@@ -17,6 +19,8 @@ ingress_port: 8767
 ingress_stream: true
 panel_icon: mdi:remote-tv
 panel_title: Sofabaton
+# Restarted if it stops answering.
+watchdog: tcp://[HOST]:[PORT:8767]
 options:
   hub: ""
   lan_access: false

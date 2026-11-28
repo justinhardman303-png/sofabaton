@@ -64,6 +64,20 @@ type Server struct {
 
 	mu   sync.Mutex
 	addr netip.Addr
+	// name is the hub's name, saved with its address: a hub whose
+	// address changed (a new DHCP lease) is found again by it.
+	name string
+	// info is the identity of the hub last connected to, for the status
+	// while a long change holds the connection.
+	info *hubInfo
+}
+
+// hubInfo is a hub's identity as the app shows it.
+type hubInfo struct {
+	Name     string `json:"name"`
+	Model    string `json:"model"`
+	Firmware int    `json:"firmware"`
+	Writable bool   `json:"writable"`
 }
 
 // New returns a server.
@@ -83,9 +97,11 @@ func New(opts Options) *Server {
 		opts.Idle = 30 * time.Second
 	}
 	s := &Server{opts: opts, conn: newConn(nil, opts.Idle)}
+	saved := s.loadConfig()
+	s.name = saved.Name
 	addr := opts.Hub
 	if !addr.IsValid() {
-		addr = s.loadConfig()
+		addr, _ = netip.ParseAddr(saved.Hub)
 	}
 	if addr.IsValid() {
 		s.useHub(addr)
@@ -108,9 +124,73 @@ func (s *Server) useHub(addr netip.Addr) {
 	s.mu.Lock()
 	s.addr = addr
 	s.mu.Unlock()
-	s.conn.setDialer(func(ctx context.Context) (*hub.Client, error) {
-		return s.opts.Dial(ctx, addr)
-	})
+	s.conn.setDialer(s.dial)
+}
+
+// dial connects to the hub. A hub that does not answer at its address
+// is looked for by discovery: found under its saved name (or, with no
+// name saved, as the only hub), at a new address, it is used there and
+// the address saved.
+func (s *Server) dial(ctx context.Context) (*hub.Client, error) {
+	addr := s.hubAddr()
+	c, err := s.opts.Dial(ctx, addr)
+	if err == nil {
+		s.remember(c)
+		return c, nil
+	}
+	// A refusal is the hub, there, busy with another app.
+	if s.opts.Demo || errors.Is(err, transport.ErrRefused) {
+		return nil, err
+	}
+	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	found, derr := s.opts.Discover(dctx)
+	cancel()
+	if derr != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	name := s.name
+	s.mu.Unlock()
+	var match []netip.Addr
+	for _, a := range found {
+		if a.Info != nil && (name == "" || strings.EqualFold(a.Info.Name, name)) && a.Addr != addr {
+			match = append(match, a.Addr)
+		}
+	}
+	if len(match) != 1 {
+		return nil, err
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.conn.timeout)
+	defer cancel()
+	c, err2 := s.opts.Dial(cctx, match[0])
+	if err2 != nil {
+		return nil, err
+	}
+	if s.opts.Log != nil {
+		s.opts.Log.Printf("the hub moved from %v to %v", addr, match[0])
+	}
+	s.mu.Lock()
+	s.addr = match[0]
+	s.mu.Unlock()
+	s.remember(c)
+	return c, nil
+}
+
+// remember keeps the identity of the hub c is connected to, and saves
+// its address and name.
+func (s *Server) remember(c *hub.Client) {
+	hi := c.Info()
+	info := &hubInfo{Name: hi.Name, Model: c.Variant().String(), Firmware: int(hi.Firmware), Writable: c.Writable() == nil}
+	s.mu.Lock()
+	changed := s.name != hi.Name
+	s.name, s.info = hi.Name, info
+	addr := s.addr
+	s.mu.Unlock()
+	if changed || s.loadConfig().Hub != addr.String() {
+		if err := s.saveConfig(addr); err != nil && s.opts.Log != nil {
+			s.opts.Log.Printf("saving the hub: %v", err)
+		}
+	}
 }
 
 func (s *Server) hubAddr() netip.Addr {
@@ -120,37 +200,44 @@ func (s *Server) hubAddr() netip.Addr {
 }
 
 type config struct {
-	Hub string `json:"hub"`
+	Hub  string `json:"hub"`
+	Name string `json:"name,omitempty"`
 }
 
-func (s *Server) loadConfig() netip.Addr {
+func (s *Server) loadConfig() config {
+	var c config
 	if s.opts.Config == "" {
-		return netip.Addr{}
+		return c
 	}
 	data, err := os.ReadFile(s.opts.Config)
 	if err != nil {
-		return netip.Addr{}
+		return c
 	}
-	var c config
-	if json.Unmarshal(data, &c) != nil {
-		return netip.Addr{}
-	}
-	a, _ := netip.ParseAddr(c.Hub)
-	return a
+	_ = json.Unmarshal(data, &c)
+	return c
 }
 
+// saveConfig writes the hub's address and name, through a temporary
+// file, so a power cut leaves the old file or the new, never half.
 func (s *Server) saveConfig(addr netip.Addr) error {
 	if s.opts.Config == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(config{Hub: addr.String()}, "", "  ")
+	s.mu.Lock()
+	name := s.name
+	s.mu.Unlock()
+	data, err := json.MarshalIndent(config{Hub: addr.String(), Name: name}, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(s.opts.Config), 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(s.opts.Config, append(data, '\n'), 0o644)
+	tmp := s.opts.Config + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.opts.Config)
 }
 
 func (s *Server) routes() {
@@ -283,30 +370,33 @@ func (s *Server) write(r *http.Request, fn func(ctx context.Context, c *hub.Clie
 }
 
 func (s *Server) status(r *http.Request) (any, error) {
-	type info struct {
-		Name     string `json:"name"`
-		Model    string `json:"model"`
-		Firmware int    `json:"firmware"`
-		Writable bool   `json:"writable"`
-	}
 	res := struct {
-		Hub       string `json:"hub"`
-		Connected bool   `json:"connected"`
-		Info      *info  `json:"info"`
-		Error     string `json:"error,omitempty"`
-		Version   string `json:"version"`
-		Demo      bool   `json:"demo"`
+		Hub       string   `json:"hub"`
+		Connected bool     `json:"connected"`
+		Busy      bool     `json:"busy,omitempty"`
+		Info      *hubInfo `json:"info"`
+		Error     string   `json:"error,omitempty"`
+		Version   string   `json:"version"`
+		Demo      bool     `json:"demo"`
 	}{Version: s.opts.Version, Demo: s.opts.Demo}
 	addr := s.hubAddr()
 	if !addr.IsValid() {
 		return res, nil
 	}
-	res.Hub = addr.String()
-	err := s.read(r, func(ctx context.Context, c *hub.Client) error {
-		hi := c.Info()
-		res.Info = &info{Name: hi.Name, Model: c.Variant().String(), Firmware: int(hi.Firmware), Writable: c.Writable() == nil}
-		return nil
-	})
+	// While a change holds the connection, say so rather than wait for
+	// it: a save can take minutes.
+	if _, ok := s.conn.connected(); ok && !s.conn.mu.TryLock() {
+		s.mu.Lock()
+		res.Hub, res.Connected, res.Busy, res.Info = addr.String(), true, true, s.info
+		s.mu.Unlock()
+		return res, nil
+	} else if ok {
+		s.conn.mu.Unlock()
+	}
+	err := s.read(r, func(context.Context, *hub.Client) error { return nil })
+	s.mu.Lock()
+	res.Hub, res.Info = s.addr.String(), s.info
+	s.mu.Unlock()
 	if err != nil {
 		var ue *userError
 		if errors.As(err, &ue) {
@@ -352,6 +442,11 @@ func (s *Server) setHub(r *http.Request) (any, error) {
 	if err != nil || !addr.Is4() {
 		return nil, bad("%q is not an IPv4 address, such as 192.168.1.50", req.Addr)
 	}
+	s.mu.Lock()
+	if addr != s.addr {
+		s.name = "" // another hub: learn its name when it connects
+	}
+	s.mu.Unlock()
 	s.useHub(addr)
 	if err := s.saveConfig(addr); err != nil {
 		return nil, fmt.Errorf("saving the hub's address: %w", err)
