@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/brunoga/sofabaton/hub"
@@ -30,6 +31,9 @@ type conn struct {
 	timeout time.Duration
 	stop    chan struct{}
 	stopped sync.Once
+	// waiting counts the requests waiting for the connection that a
+	// person asked for; background ones (prefetching) give way to them.
+	waiting atomic.Int32
 }
 
 func newConn(dial Dialer, idle time.Duration) *conn {
@@ -110,8 +114,40 @@ var ErrNoHub = errors.New("no hub chosen yet: pick one in Settings")
 // true) that fails because the connection broke is run once more on a
 // new connection; a write is not, as part of it may have been done.
 func (k *conn) do(ctx context.Context, retry bool, fn func(*hub.Client) error) error {
-	k.mu.Lock()
+	return k.doPriority(ctx, retry, false, fn)
+}
+
+// doPriority is do; a background request (prefetching) waits while a
+// foreground one is waiting, so what a person taps goes first. A request
+// whose caller has gone (the page moved on) is dropped before it reaches
+// the hub.
+func (k *conn) doPriority(ctx context.Context, retry, background bool, fn func(*hub.Client) error) error {
+	if background {
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if k.waiting.Load() == 0 && k.mu.TryLock() {
+				if k.waiting.Load() == 0 {
+					break
+				}
+				k.mu.Unlock()
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	} else {
+		k.waiting.Add(1)
+		k.mu.Lock()
+		k.waiting.Add(-1)
+	}
 	defer k.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	for try := 0; ; try++ {
 		if k.c != nil && dead(k.c) {
 			k.closeLocked()

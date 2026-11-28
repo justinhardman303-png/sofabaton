@@ -299,7 +299,11 @@ func bad(format string, a ...any) error { return badRequest{fmt.Sprintf(format, 
 // api adapts a handler returning a value to write as JSON, or an error.
 func (s *Server) api(h func(r *http.Request) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		v, err := h(r)
+		if d := time.Since(start); d > 2*time.Second && s.opts.Log != nil {
+			s.opts.Log.Printf("%s %s took %v", r.Method, r.URL.Path, d.Round(100*time.Millisecond))
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		if err != nil {
@@ -355,8 +359,12 @@ func decode(r *http.Request, v any) error {
 // read runs a read on the hub; it is tried again on a new connection if
 // the connection broke.
 func (s *Server) read(r *http.Request, fn func(ctx context.Context, c *hub.Client) error) error {
-	ctx := r.Context()
-	return s.conn.do(ctx, true, func(c *hub.Client) error { return fn(ctx, c) })
+	// A read is dropped if the page has moved on before its turn, but once
+	// it talks to the hub it finishes: an exchange cut off halfway leaves
+	// the hub's answer to arrive after, and its answer is kept anyway.
+	background := r.Header.Get("X-Baton-Background") == "1"
+	ctx := context.WithoutCancel(r.Context())
+	return s.conn.doPriority(r.Context(), true, background, func(c *hub.Client) error { return fn(ctx, c) })
 }
 
 // write runs a change on the hub, refusing hubs we do not write to.

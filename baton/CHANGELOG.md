@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- What you tap goes before the remotes loading in the background.
+- A page left before it loaded no longer keeps the hub busy.
+- Requests that take over 2 seconds are logged, to see how slow the hub is.
+
 ## 0.3.0
 
 - Much faster: Baton remembers what the hub said, so screens seen once

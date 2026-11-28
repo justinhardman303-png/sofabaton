@@ -42,7 +42,7 @@ async function api(method, path, body, opts = {}) {
   const timer = setTimeout(() => ctl.abort(), opts.timeout || 60000);
   let res;
   try {
-    const init = { method, signal: ctl.signal, headers: {} };
+    const init = { method, signal: ctl.signal, headers: opts.background ? { 'X-Baton-Background': '1' } : {} };
     if (body !== undefined) {
       if (body instanceof Blob || typeof body === 'string') init.body = body;
       else { init.body = JSON.stringify(body); init.headers['Content-Type'] = 'application/json'; }
@@ -139,8 +139,11 @@ async function loadOverview(force) {
   return S.overview;
 }
 
-async function loadRemote(id, force) {
-  if (!S.remotes.has(id) || force) S.remotes.set(id, await api('GET', `entities/${id}/remote`, undefined, { timeout: 45000 }));
+async function loadRemote(id, force, background) {
+  if (!S.remotes.has(id) || force) {
+    const r = await api('GET', `entities/${id}/remote`, undefined, { timeout: background ? 300000 : 45000, background });
+    S.remotes.set(id, r);
+  }
   return S.remotes.get(id);
 }
 
@@ -217,7 +220,7 @@ async function prefetch(ov) {
   for (const e of [...ov.activities, ...ov.devices]) {
     if (S.remotes.has(e.id)) continue;
     while (Date.now() - (S.pressedAt || 0) < 5000) await new Promise((r) => setTimeout(r, 1000));
-    try { await loadRemote(e.id); } catch { S.prefetched = false; return; }
+    try { await loadRemote(e.id, false, true); } catch { S.prefetched = false; return; }
   }
 }
 
