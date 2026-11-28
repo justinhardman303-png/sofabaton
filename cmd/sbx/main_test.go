@@ -9,6 +9,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"net/http"
+	"net/http/httptest"
 
 	"github.com/brunoga/sofabaton/dump"
 
@@ -694,5 +698,32 @@ func TestLearn(t *testing.T) {
 	m.Learned = nil
 	if err := run(context.Background(), strings.NewReader(""), []string{"learn", "-hub", "192.0.2.1", "-device", "TV", "-name", "Other", "-wait", "200ms"}, &out, &errs); err == nil || !strings.Contains(err.Error(), "learned no code") {
 		t.Errorf("a window closed without a code: %v", err)
+	}
+}
+
+func TestAllowOnly(t *testing.T) {
+	h := allowOnly([]netip.Prefix{netip.MustParsePrefix("172.30.32.0/23")}, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	for addr, want := range map[string]int{"172.30.32.2:5000": 200, "192.168.1.9:5000": 403, "[::ffff:172.30.33.1]:1": 200} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("%s: %d, want %d", addr, w.Code, want)
+		}
+	}
+}
+
+func TestHAOptions(t *testing.T) {
+	f := t.TempDir() + "/options.json"
+	if err := os.WriteFile(f, []byte(`{"hub": " 192.168.1.5 ", "lan_access": false, "idle_seconds": 0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hub, idle, allow := "", 30*time.Second, ""
+	if err := readHAOptions(f, &hub, &idle, &allow); err != nil {
+		t.Fatal(err)
+	}
+	if hub != "192.168.1.5" || idle != 0 || allow != haNetworks {
+		t.Fatalf("hub %q idle %v allow %q", hub, idle, allow)
 	}
 }
