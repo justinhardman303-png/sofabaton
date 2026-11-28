@@ -27,7 +27,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", ":8080", "the address to serve the app on")
 	hubFlag := fs.String("hub", os.Getenv(hubEnv), "hub IP address (default $"+hubEnv+", else the one saved in the app)")
-	idle := fs.Duration("idle", 30*time.Second, "close the hub's connection after this long unused, so the official app can reach it (0 keeps it open)")
+	idle := fs.Duration("idle", 2*time.Minute, "close the hub's connection after this long unused, so the official app can reach it (0 keeps it open)")
 	demo := fs.Bool("demo", false, "serve a simulated hub with sample devices, to try the app without a hub; changes stay in memory")
 	config := fs.String("config", "", "file to save the chosen hub in (default in the user's config directory)")
 	verbose := fs.Bool("v", false, "log failed requests")
@@ -66,8 +66,8 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	} else {
-		opts.Dial = func(ctx context.Context, addr netip.Addr) (*hub.Client, error) {
-			return dialHub(ctx, addr, hub.Options{})
+		opts.Dial = func(ctx context.Context, addr netip.Addr, o hub.Options) (*hub.Client, error) {
+			return dialHub(ctx, addr, o)
 		}
 		opts.Discover = discoverHubs
 	}

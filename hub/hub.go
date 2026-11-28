@@ -24,6 +24,7 @@ type Client struct {
 	info    *record.HubInfo
 	variant wire.Variant
 	timeout time.Duration
+	cache   *ReadCache
 }
 
 // Options configures a Client.
@@ -35,6 +36,8 @@ type Options struct {
 	Timeout time.Duration
 	// Session options, such as a tap for logging.
 	Session []session.Option
+	// Cache, if not nil, keeps the answers to reads (see ReadCache).
+	Cache *ReadCache
 }
 
 // Dial connects to the hub at addr and identifies it.
@@ -49,7 +52,14 @@ func Dial(ctx context.Context, addr netip.Addr, opts Options) (*Client, error) {
 // Open starts a client on an established connection (see Dial) and
 // identifies the hub. The client owns conn.
 func Open(ctx context.Context, conn session.FrameConn, opts Options) (*Client, error) {
-	c := &Client{s: session.New(conn, opts.Session...), timeout: opts.Timeout}
+	c := &Client{s: session.New(conn, opts.Session...), timeout: opts.Timeout, cache: opts.Cache}
+	if c.cache != nil {
+		c.s.Watch(func(d wire.Direction, f wire.Frame) {
+			if d == wire.ToHub && !keepsCache[f.Family] {
+				c.cache.Clear()
+			}
+		})
+	}
 	if c.timeout <= 0 {
 		c.timeout = DefaultTimeout
 	}
@@ -103,6 +113,21 @@ func (c *Client) readInfo(ctx context.Context) (*record.HubInfo, error) {
 // answers with in family fam. The typed readers are built on it; it is
 // exported for dumps that keep the hub's exact bytes.
 func (c *Client) Records(ctx context.Context, req wire.Frame, fam wire.Family) ([][]byte, error) {
+	if c.cache != nil {
+		if bodies, err, ok := c.cache.get(req, fam); ok {
+			return bodies, err
+		}
+	}
+	bodies, err := c.records(ctx, req, fam)
+	// What the hub has, and what it says it lacks, are kept; failures to
+	// read are not.
+	if c.cache != nil && (err == nil || errors.Is(notFound(err), ErrNotFound)) {
+		c.cache.put(req, fam, bodies, err)
+	}
+	return bodies, err
+}
+
+func (c *Client) records(ctx context.Context, req wire.Frame, fam wire.Family) ([][]byte, error) {
 	for try := 0; ; try++ {
 		rctx, cancel := c.bound(ctx)
 		b := &session.Burst{Family: fam}

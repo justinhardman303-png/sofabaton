@@ -32,11 +32,11 @@ func TestHubMoved(t *testing.T) {
 	}
 	s := New(Options{
 		Config: cfg,
-		Dial: func(ctx context.Context, a netip.Addr) (*hub.Client, error) {
+		Dial: func(ctx context.Context, a netip.Addr, o hub.Options) (*hub.Client, error) {
 			if a != newAddr {
 				return nil, context.DeadlineExceeded
 			}
-			return hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(m)), hub.Options{})
+			return hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(m)), o)
 		},
 		Discover: func(context.Context) ([]transport.Announcement, error) {
 			other := &record.HubInfo{Name: "Bedroom"}
@@ -69,7 +69,7 @@ func TestHubBusy(t *testing.T) {
 	looked := false
 	s := New(Options{
 		Hub:      netip.MustParseAddr("192.0.2.10"),
-		Dial:     func(context.Context, netip.Addr) (*hub.Client, error) { return nil, transport.ErrRefused },
+		Dial:     func(context.Context, netip.Addr, hub.Options) (*hub.Client, error) { return nil, transport.ErrRefused },
 		Discover: func(context.Context) ([]transport.Announcement, error) { looked = true; return nil, nil },
 	})
 	ts := httptest.NewServer(s)
@@ -90,8 +90,8 @@ func TestStatusWhileBusy(t *testing.T) {
 	m := simModel()
 	s := New(Options{
 		Hub: netip.MustParseAddr("192.0.2.10"),
-		Dial: func(ctx context.Context, _ netip.Addr) (*hub.Client, error) {
-			return hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(m)), hub.Options{})
+		Dial: func(ctx context.Context, _ netip.Addr, o hub.Options) (*hub.Client, error) {
+			return hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(m)), o)
 		},
 	})
 	ts := httptest.NewServer(s)
