@@ -31,6 +31,24 @@ Download a binary for Linux, macOS or Windows from the
 go install github.com/brunoga/sofabaton/cmd/sbx@latest
 ```
 
+## The app (iPhone, iPad, Mac)
+
+`sbx serve` runs **Baton**, a web app for controlling and configuring the
+hub from any phone, tablet or computer on the same Wi-Fi. Run it on a
+computer that stays on (a Mac, a PC, a Raspberry Pi), open the address it
+prints in Safari, and use Share › Add to Home Screen: it then opens full
+screen, like an app.
+
+```sh
+sbx serve                 # then open http://<this computer>:8080
+sbx serve -demo           # try it on a simulated hub
+```
+
+It runs activities and every key, command and macro, and edits devices
+and activities, including start and stop sequences, with a review of
+each change before it is saved. [docs/app.md](docs/app.md) has the
+details.
+
 ## Using sbx
 
 Close the Sofabaton app on every phone first: a hub serves one client at a
@@ -153,6 +171,7 @@ is how the protocol behind every write above was learned.
 | `dump/` | Lossless dumps of a hub, served back as a simulated hub |
 | `proxy/`, `capture/`, `hubsim/` | Official-app proxy, traffic captures, a simulated hub for tests |
 | `cmd/sbx/` | Command-line tool |
+| `webapp/` | The web app (`sbx serve`): its API and its page |
 | `docs/` | The protocol as we understand it, with a confidence level per fact |
 | `templates/` | Device templates we maintain, by transport and maker |
 | `testdata/` | Captured frames, hub dumps and generated test vectors |

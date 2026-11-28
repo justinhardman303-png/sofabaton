@@ -1,0 +1,101 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/brunoga/sofabaton/hub"
+	"github.com/brunoga/sofabaton/webapp"
+)
+
+// serve runs the web app: a server for phones, tablets and computers on
+// the hub's network.
+func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	listen := fs.String("listen", ":8080", "the address to serve the app on")
+	hubFlag := fs.String("hub", os.Getenv(hubEnv), "hub IP address (default $"+hubEnv+", else the one saved in the app)")
+	idle := fs.Duration("idle", 30*time.Second, "close the hub's connection after this long unused, so the official app can reach it (0 keeps it open)")
+	demo := fs.Bool("demo", false, "serve a simulated hub with sample devices, to try the app without a hub; changes stay in memory")
+	config := fs.String("config", "", "file to save the chosen hub in (default in the user's config directory)")
+	verbose := fs.Bool("v", false, "log failed requests")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	opts := webapp.Options{Version: version, Idle: *idle, Config: *config}
+	if *idle == 0 {
+		opts.Idle = -1
+	}
+	if *verbose {
+		opts.Log = log.New(stderr, "sbx serve: ", log.LstdFlags)
+	}
+	if opts.Config == "" {
+		if dir, err := os.UserConfigDir(); err == nil {
+			opts.Config = filepath.Join(dir, "sbx", "serve.json")
+		}
+	}
+	if *hubFlag != "" {
+		addr, err := netip.ParseAddr(*hubFlag)
+		if err != nil {
+			return fmt.Errorf("-hub: %w", err)
+		}
+		opts.Hub = addr
+	}
+	if *demo {
+		var err error
+		if opts, err = webapp.Demo(ctx, opts); err != nil {
+			return err
+		}
+	} else {
+		opts.Dial = func(ctx context.Context, addr netip.Addr) (*hub.Client, error) {
+			return dialHub(ctx, addr, hub.Options{})
+		}
+		opts.Discover = discoverHubs
+	}
+	srv := webapp.New(opts)
+	defer func() { _ = srv.Close() }()
+
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(sctx)
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	fmt.Fprintf(stdout, "sbx %s: the app is at\n", version)
+	for _, u := range appURLs(port) {
+		fmt.Fprintf(stdout, "  %s\n", u)
+	}
+	fmt.Fprintln(stdout, "open it in Safari on an iPhone or iPad and use Share > Add to Home Screen; ctrl-C stops it")
+	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// appURLs are the addresses the app can be opened at from other devices.
+func appURLs(port int) []string {
+	var urls []string
+	for a := range localAddrs() {
+		if a.Is4() && !a.IsLoopback() && !a.IsLinkLocalUnicast() {
+			urls = append(urls, fmt.Sprintf("http://%v:%d", a, port))
+		}
+	}
+	sort.Strings(urls)
+	return append(urls, fmt.Sprintf("http://localhost:%d (on this computer)", port))
+}

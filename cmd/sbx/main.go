@@ -5,6 +5,7 @@
 //	sbx list              list devices, activities, commands, macros
 //	sbx dump              dump a hub's configuration as JSON
 //	sbx restore -f F      make a hub hold what a dump holds
+//	sbx serve             run the web app for phones, tablets and computers
 //	sbx proxy             stand between the app and the hub, recording
 //	sbx add-ir ...        add an IR command to a device
 //	sbx remove-ir ...     delete a command of a device
@@ -87,6 +88,11 @@ commands:
              macros (list macros [NAME])
   dump       dump a hub's configuration as JSON (a lossless backup: raw
              record bytes are kept next to the decoded view)
+  serve      run the app: a web app for phones, tablets and computers on
+             the hub's network, installable on an iPhone's Home Screen,
+             to control the hub and edit its devices and activities
+             ([-listen :8080] [-hub IP] [-idle 30s]; -demo tries it on
+             a simulated hub)
   proxy      stand between the Sofabaton app and the hub, relaying and
              recording every frame (-capture file.jsonl)
   add-ir     add an IR command to a device, from a descriptive code
@@ -244,6 +250,8 @@ func run(ctx context.Context, stdin io.Reader, args []string, stdout, stderr io.
 		return removeActivity(ctx, args, stdin, stdout, stderr)
 	case "remove-device":
 		return removeDevice(ctx, args, stdin, stdout, stderr)
+	case "serve":
+		return serve(ctx, args, stdout, stderr)
 	case "proxy":
 		return proxyCmd(ctx, args, stdin, stdout, stderr)
 	case "version", "-version", "--version":

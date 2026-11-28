@@ -7,6 +7,15 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `sbx serve`: Baton, a web app for iPhone, iPad, Mac and any browser on
+  the hub's network, installable on the Home Screen. It controls the hub
+  (activities' Start and Stop, every key, command and macro) and edits
+  it: devices (commands, codes, keys, power, inputs, macros, learning),
+  activities (devices and inputs, start and stop sequences, keys, macros,
+  favorites), the order of both, backups and restores, each change shown
+  as a plan before it is saved. `sbx serve -demo` runs it on a simulated
+  hub. See docs/app.md.
+
 - RF learning: `hub.Client.LearnRF` learns 433 and 315 MHz codes as the app
   does, `sbx learn -rf 433` adds one to a device, and profiles keep RF
   commands (`rf: 433` beside their `data`). Not yet tried with an RF remote.

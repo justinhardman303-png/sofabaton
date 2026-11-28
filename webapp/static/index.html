@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Baton">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="format-detection" content="telephone=no">
+<title>Baton</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header id="bar">
+    <button id="back" class="bar-btn" hidden aria-label="Back">‹ <span id="back-label">Back</span></button>
+    <h1 id="title">Baton</h1>
+    <div id="bar-right"></div>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <nav id="tabs">
+    <a href="#/activities" data-tab="activities"><span class="ti">▶︎</span>Activities</a>
+    <a href="#/devices" data-tab="devices"><span class="ti">▦</span>Devices</a>
+    <a href="#/backup" data-tab="backup"><span class="ti">⇩</span>Backup</a>
+    <a href="#/settings" data-tab="settings"><span class="ti">⚙︎</span>Settings</a>
+  </nav>
+</div>
+<div id="busy" hidden><div class="busy-box"><div class="spinner"></div><p id="busy-msg">Working…</p></div></div>
+<div id="toasts" aria-live="polite"></div>
+<noscript>Baton needs JavaScript.</noscript>
+<script src="app.js"></script>
+</body>
+</html>
