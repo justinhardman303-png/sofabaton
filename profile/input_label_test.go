@@ -26,13 +26,18 @@ func TestActivityInputWithoutCommand(t *testing.T) {
 	in, _ := record.NewInputs(wire.X2, 8, record.InputsDirect)
 	in.Entries = []record.InputEntry{{Ordinal: 1, Label: "HDMI IN"}, {Ordinal: 2, Label: "HDMI eARC"}, {Ordinal: 3, Label: "Optical "}}
 	on, _ := record.NewMacro(wire.X2, 0x65, record.MacroPowerOn, "POWER_ON")
-	on.Steps = []record.Step{{Device: 8, Command: 0xC6, Duration: 1, Delay: 0xFF}, {Device: 8, Command: 0xC5, Duration: 2, Delay: 0xFF}}
+	// In the layout the X2 app wrote on that hub: zeros where sbx writes
+	// 0xFF, and a wait with device 0 and a code tail of zeros.
+	appWait := record.Step{Device: 0, Command: 0xFF, Code: [6]byte{0xFF, 0xFF, 0xFF, 0xFF, 0, 0}, Delay: 2}
+	on.Steps = []record.Step{{Device: 8, Command: 0xC6}, {Device: 8, Command: 0xC5, Duration: 2}, appWait, {Device: 8, Command: 1}}
+	off, _ := record.NewMacro(wire.X2, 0x65, record.MacroPowerOff, "POWER_OFF")
+	off.Steps = []record.Step{{Device: 8, Command: 0xC7}}
 	m := &hubsim.Model{
 		Info:       &record.HubInfo{Marker: 0x64, Model: 0x03, Firmware: 8, Name: "X2 HUB"},
 		Devices:    []*record.Entity{bar},
 		Activities: []*record.Entity{act},
 		Commands:   map[byte][]*record.Command{8: {vol}},
-		Macros:     map[byte][]*record.Macro{0x65: {on}},
+		Macros:     map[byte][]*record.Macro{0x65: {on, off}},
 		Inputs:     map[byte]*record.Inputs{8: in},
 		Members:    map[byte][]byte{0x65: {8}},
 	}

@@ -89,12 +89,26 @@ type OrderEntry struct {
 	Favorite string
 }
 
+// macroLabel names a macro in a change: the power macros by their
+// usual names, as the app leaves POWER_ON's label empty on some hubs.
+func macroLabel(m *record.Macro) string {
+	switch {
+	case m.Label != "":
+		return m.Label
+	case m.ID == record.MacroPowerOn:
+		return "POWER_ON"
+	case m.ID == record.MacroPowerOff:
+		return "POWER_OFF"
+	}
+	return fmt.Sprintf("macro %d", m.ID)
+}
+
 func (c ActivityChange) String() string {
 	switch c.Kind {
 	case ActMembers:
 		return fmt.Sprintf("members     %s", strings.Join(c.Names, ", "))
 	case ActMacro:
-		return fmt.Sprintf("macro       rewrite %s, %d steps%s", c.Macro.Label, len(c.Macro.Steps), c.copyOf())
+		return fmt.Sprintf("macro       rewrite %s, %d steps%s", macroLabel(c.Macro), len(c.Macro.Steps), c.copyOf())
 	case ActNewMacro:
 		return fmt.Sprintf("macro       add %q, %d steps%s", c.Macro.Label, len(c.Macro.Steps), c.copyOf())
 	case ActRemoveMacro:
@@ -258,16 +272,30 @@ func (r resolver) steps(steps []Step, inputs map[byte]byte) ([]record.Step, erro
 	return out, nil
 }
 
-// sameSteps compares macros, but for the duration of the steps that
-// run a device's power macros, which the hub sets itself (1 for IR
-// devices, 0 for Bluetooth ones, whatever the app wrote).
+// sameSteps compares macros by what their steps do. The hub keeps steps
+// in two layouts that mean the same: sbx's (and upstream's), with 0xFF in
+// the unused fields of a command's delay and of a wait, and the X2 app's
+// on a user's hub (2026-11-28), with zeros there and a wait's device and
+// code tail zero. The duration of the steps that run a device's power
+// macros is the hub's to set (1 for IR devices, 0 for Bluetooth ones,
+// whatever the app wrote), so it is left out too.
 func sameSteps(a, b []record.Step) bool {
 	return slices.EqualFunc(a, b, func(x, y record.Step) bool {
-		if x.Command == stepPowerOn || x.Command == stepPowerOff {
-			x.Duration, y.Duration = 0, 0
-		}
-		return x == y
+		return stepMeaning(x) == stepMeaning(y)
 	})
+}
+
+func stepMeaning(s record.Step) record.Step {
+	if s.IsDelay() {
+		return record.Step{Command: 0xFF, Delay: s.Delay}
+	}
+	if s.Delay == 0xFF {
+		s.Delay = 0
+	}
+	if s.Command == stepPowerOn || s.Command == stepPowerOff {
+		s.Duration = 0
+	}
+	return s
 }
 
 // defaultPower is the power macro the app writes for members: each

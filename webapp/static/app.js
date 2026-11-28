@@ -163,7 +163,7 @@ function iconFor(id, fallback) {
 
 // ---------- layout ----------
 
-function frame({ title, back, backLabel, right, tab }) {
+function frame({ title, back, backLabel, right, tab, keepScroll }) {
   $('#title').textContent = title || 'Baton';
   document.title = title ? `${title} · Baton` : 'Baton';
   const b = $('#back');
@@ -176,8 +176,35 @@ function frame({ title, back, backLabel, right, tab }) {
   for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.tab === tab);
   const v = $('#view');
   v.replaceChildren();
-  window.scrollTo(0, 0);
+  if (!keepScroll) window.scrollTo(0, 0);
   return v;
+}
+
+// Redraws keep the page where it was: an editor redraws on every change,
+// and a row moved up or down stays under the finger (see rowTools).
+function keepScroll(redraw) {
+  const y = window.scrollY;
+  redraw();
+  window.scrollTo(0, y);
+  if (S.anchor) {
+    const rows = [...document.querySelectorAll('#view .row')];
+    const row = rows[S.anchor.index];
+    if (row) {
+      window.scrollBy(0, row.getBoundingClientRect().top - S.anchor.top);
+      row.classList.add('moved');
+      setTimeout(() => row.classList.remove('moved'), 700);
+    }
+    S.anchor = null;
+  }
+}
+
+// anchorRow notes where the row of a button is, and where it moves by d,
+// so keepScroll can keep it under the finger.
+function anchorRow(button, d) {
+  const row = button.closest('.row');
+  if (!row) return;
+  const rows = [...document.querySelectorAll('#view .row')];
+  S.anchor = { index: rows.indexOf(row) + d, top: row.getBoundingClientRect().top };
 }
 
 function skeleton(v, n = 4) {
@@ -360,8 +387,8 @@ async function viewOrder(which) {
       h('p', { class: 'hint', style: 'margin-bottom:10px' }, 'The order the remote and the app list them in.'),
       h('div', { class: 'list' }, items.map((it, i) => h('div', { class: 'row' },
         h('div', { class: 'grow name' }, it.name),
-        h('button', { class: 'iconbtn', disabled: i === 0, onclick: () => { items.splice(i - 1, 0, items.splice(i, 1)[0]); draw(); }, 'aria-label': 'Move up' }, '▲'),
-        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: () => { items.splice(i + 1, 0, items.splice(i, 1)[0]); draw(); }, 'aria-label': 'Move down' }, '▼')))),
+        h('button', { class: 'iconbtn', disabled: i === 0, onclick: (e) => { anchorRow(e.currentTarget, -1); items.splice(i - 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move up' }, '▲'),
+        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: (e) => { anchorRow(e.currentTarget, 1); items.splice(i + 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move down' }, '▼')))),
       h('div', { class: 'btns full' }, h('button', { class: 'btn primary', onclick: save }, 'Save order')));
   };
   const save = async () => {
@@ -551,8 +578,8 @@ function moveIn(list, i, d) {
 
 function rowTools(list, i, redraw, onDelete) {
   return [
-    h('button', { class: 'iconbtn', disabled: i === 0, 'aria-label': 'Move up', onclick: () => { moveIn(list, i, -1); redraw(); } }, '▲'),
-    h('button', { class: 'iconbtn', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: () => { moveIn(list, i, 1); redraw(); } }, '▼'),
+    h('button', { class: 'iconbtn', disabled: i === 0, 'aria-label': 'Move up', onclick: (e) => { anchorRow(e.currentTarget, -1); moveIn(list, i, -1); redraw(); } }, '▲'),
+    h('button', { class: 'iconbtn', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: (e) => { anchorRow(e.currentTarget, 1); moveIn(list, i, 1); redraw(); } }, '▼'),
     h('button', { class: 'iconbtn del', 'aria-label': 'Delete', onclick: () => { if (onDelete) onDelete(); else list.splice(i, 1); redraw(); } }, '✕'),
   ];
 }
@@ -759,10 +786,11 @@ async function editDevice(id, preset) {
     if (res) { S.dirty = null; go(back); }
   };
 
-  const draw = () => {
+  const draw = (top) => (top ? drawNow() : keepScroll(drawNow));
+  const drawNow = () => {
     const d = st.d;
     const right = [h('button', { class: 'bar-btn strong', onclick: save }, isNew ? 'Create' : 'Save')];
-    const vv = frame({ title: isNew ? 'New device' : d.Name || 'Edit device', back, backLabel: 'Cancel', tab: 'devices', right });
+    const vv = frame({ title: isNew ? 'New device' : d.Name || 'Edit device', back, backLabel: 'Cancel', tab: 'devices', right, keepScroll: true });
     const tabs = [['basics', 'Basics'], ['commands', 'Commands'], ['keys', 'Keys'], ['power', 'Power & inputs'], ['macros', 'Macros'], ['yaml', 'Text']];
     vv.append(h('div', { class: 'seg' }, tabs.map(([t, l]) => h('button', {
       class: st.tab === t ? 'on' : '',
@@ -774,7 +802,7 @@ async function editDevice(id, preset) {
           try { st.yaml = (await api('POST', 'parse', { profile: d })).yaml; } catch (e) { showError(e); return; }
         }
         st.tab = t;
-        draw();
+        draw(true);
       },
     }, l))));
     ({ basics, commands, keys, power, macros, yaml })[st.tab](vv, d);
@@ -1096,9 +1124,10 @@ async function editActivity(id, preset) {
     } catch (e) { showError(e); return false; }
   };
 
-  const draw = () => {
+  const draw = (top) => (top ? drawNow() : keepScroll(drawNow));
+  const drawNow = () => {
     const a = st.a;
-    const vv = frame({ title: isNew ? 'New activity' : a.Name || 'Edit activity', back, backLabel: 'Cancel', tab: 'activities',
+    const vv = frame({ title: isNew ? 'New activity' : a.Name || 'Edit activity', back, backLabel: 'Cancel', tab: 'activities', keepScroll: true,
       right: [h('button', { class: 'bar-btn strong', onclick: save }, isNew ? 'Create' : 'Save')] });
     const tabs = [['devices', 'Devices'], ['start', 'Start'], ['stop', 'Stop'], ['keys', 'Keys'], ['macros', 'Macros'], ['basics', 'More'], ['yaml', 'Text']];
     vv.append(h('div', { class: 'seg' }, tabs.map(([t, l]) => h('button', {
@@ -1108,7 +1137,7 @@ async function editActivity(id, preset) {
         if (t === 'yaml' && st.tab !== 'yaml') {
           try { st.yaml = (await api('POST', 'parse', { profile: a, activity: true })).yaml; } catch (e) { showError(e); return; }
         }
-        st.tab = t; draw();
+        st.tab = t; draw(true);
       },
     }, l))));
     ({

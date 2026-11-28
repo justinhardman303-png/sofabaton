@@ -194,3 +194,6 @@ ul.changes li { margin: 3px 0; }
 .cmdrow { gap: 2px !important; }
 .cmdrow .iconbtn { width: 30px; }
 .cmdrow .grow .sub { font-size: 11px; color: var(--muted); padding-left: 2px; }
+
+.row { transition: background-color .5s; }
+.row.moved { background: color-mix(in srgb, var(--accent) 18%, var(--card)); transition: none; }
