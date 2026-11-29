@@ -174,6 +174,7 @@ textarea.code { width: 100%; min-height: 50vh; font: 13px/1.45 ui-monospace, Men
 #toasts { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 76px); z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; padding: 0 16px; }
 .toast { background: rgba(30,30,32,.94); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 520px; box-shadow: 0 6px 24px rgba(0,0,0,.25); pointer-events: auto; animation: rise .18s ease-out; }
 .toast.err { background: #b91c1c; }
+.toast-act { margin-left: 14px; background: none; border: 0; color: #7cc4ff; font: inherit; font-weight: 600; padding: 0; cursor: pointer; }
 @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
 dialog { border: 0; border-radius: 18px; padding: 0; background: var(--card); color: var(--text); width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 80px); box-shadow: 0 20px 60px rgba(0,0,0,.35); }
 dialog::backdrop { background: rgba(0,0,0,.4); }
@@ -197,3 +198,30 @@ ul.changes li { margin: 3px 0; }
 
 .row { transition: background-color .5s; }
 .row.moved { background: color-mix(in srgb, var(--accent) 18%, var(--card)); transition: none; }
+/* the Now card, and an activity that is on */
+.card.on { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.onbadge[hidden] { display: none; }
+.onbadge { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; vertical-align: 2px; }
+.card.now { margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px; }
+.now-act, .now-play { display: flex; align-items: center; gap: 12px; }
+.now-act .grow, .now-play .grow { flex: 1; min-width: 0; }
+.card.now .name { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.card.now .sub { color: var(--muted); font-size: 13px; }
+.now-play .art { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; flex: none; background: var(--bg); }
+/* dragging a row to another place */
+.drag { flex: 0 0 auto; width: 30px; height: 34px; display: grid; place-items: center; color: var(--muted); font-size: 18px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.row.dragging { position: relative; z-index: 3; background: var(--card); box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+.row.dragging .drag { cursor: grabbing; }
+.row.shifting { transition: transform .15s ease; }
+.iconbtn.try { color: var(--accent); }
+.list.checks { max-height: 50vh; overflow: auto; }
+.list.checks .row { gap: 10px; }
+/* visually hidden, for screen readers and keyboards */
+.iconbtn.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; }
+.iconbtn.sr:focus-visible { position: static; width: 34px; height: 34px; clip: auto; }
+/* the IR code search */
+dialog.wide { width: min(560px, calc(100vw - 32px)); }
+.searchrow { display: flex; gap: 8px; align-items: center; }
+.searchrow input { flex: 1; min-width: 0; }
+.irresults { margin-top: 12px; max-height: 55vh; overflow: auto; }
+.irresults .list .row { width: 100%; text-align: left; }

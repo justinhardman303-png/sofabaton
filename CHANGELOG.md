@@ -7,6 +7,18 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Baton (app 0.4.0): a history of its changes, each undone with the plan
+  shown first (`webapp/history.go`); nightly backups and one before every
+  restore (`Options.Backups`); activities started and stopped over the
+  hub's MQTT broker, as the remote does (`-mqtt`, or Home Assistant's
+  Mosquitto app; `internal/mqttc`, a small MQTT client); a Now card with
+  the activity on and a media player's state from Home Assistant; rows
+  dragged into place; a step tried before saving
+  (`profile.ResolveSteps`); steps and keys copied between activities; an
+  activity duplicated; Flipper-IRDB and irdb searched from the app.
+- Profiles give MQTT devices inputs, and name the inputs the app stored
+  with codes of their own by their labels, keeping them through a plan.
+
 - `sbx serve`: Baton, a web app for iPhone, iPad, Mac and any browser on
   the hub's network, installable on the Home Screen. It controls the hub
   (activities' Start and Stop, every key, command and macro) and edits

@@ -81,11 +81,14 @@ func TestMQTTValidate(t *testing.T) {
 	for _, bad := range []string{
 		"device: X\nmqtt: true\ncommands:\n  - {name: A, descriptor: 'P:NEC R:38400 D:0 S:206 F:1'}\n",
 		"device: X\nmqtt: true\nroku: {address: 10.0.0.2}\ncommands:\n  - {name: A}\n",
-		"device: X\nmqtt: true\ncommands:\n  - {name: A}\ninputs: [A]\n",
 		"device: X\ncommands:\n  - {name: A}\n",
 	} {
 		if _, err := profile.Load(strings.NewReader(bad)); err == nil {
 			t.Errorf("taken:\n%s", bad)
 		}
+	}
+	// The app gives MQTT devices inputs (our user's lights have seven).
+	if _, err := profile.Load(strings.NewReader("device: X\nmqtt: true\ncommands:\n  - {name: A}\ninputs: [A]\n")); err != nil {
+		t.Errorf("an MQTT device's inputs: %v", err)
 	}
 }

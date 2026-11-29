@@ -321,16 +321,22 @@ func (d *Device) Validate() error {
 			errs = append(errs, errors.New("profile: a Hue bridge has no inputs or power commands yet"))
 		}
 	}
-	seenInput := map[int]bool{}
+	// An input names a command of the profile, or one of the inputs the
+	// hub holds with codes of their own (the app's, from its catalog):
+	// which, Plan finds against the hub.
+	seenInput := map[string]bool{}
 	for _, c := range d.Inputs {
-		i := d.find(c)
+		k := inputKey(c)
+		if i := d.find(c); i >= 0 {
+			k = inputKey(d.Commands[i].Name)
+		}
 		switch {
-		case i < 0:
-			errs = append(errs, fmt.Errorf("profile: inputs: %q is not a command of the profile", c))
-		case seenInput[i]:
+		case k == "":
+			errs = append(errs, errors.New("profile: inputs: an input has no name"))
+		case seenInput[k]:
 			errs = append(errs, fmt.Errorf("profile: inputs: %q appears twice", c))
 		}
-		seenInput[i] = true
+		seenInput[k] = true
 	}
 	return errors.Join(errs...)
 }
@@ -542,6 +548,10 @@ func FromHub(dev *record.Entity, st *State) (*Device, error) {
 		for _, e := range in.Entries {
 			if n, ok := name(record.Press{Device: dev.ID, Command: e.Command}); ok {
 				d.Inputs = append(d.Inputs, n)
+			} else if l := strings.TrimSpace(e.Label); l != "" {
+				// An input the app stored with a code of its own, no
+				// command behind it: named by its label, it is kept.
+				d.Inputs = append(d.Inputs, l)
 			}
 		}
 	}
@@ -579,3 +589,7 @@ func displayOrder(cmds []*record.Command, order []record.Place) []byte {
 	})
 	return ids
 }
+
+// inputKey is how input names compare: the app's labels carry stray
+// spaces ("Optical ").
+func inputKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

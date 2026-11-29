@@ -228,3 +228,19 @@ func TestNoHub(t *testing.T) {
 }
 
 func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
+
+// A step of an activity being edited runs before it is saved.
+func TestRunSteps(t *testing.T) {
+	ts := demo(t)
+	var v struct{ Profile map[string]any }
+	call(t, ts, "GET", "activities/101/profile", nil, &v)
+	steps := []map[string]any{{"Kind": 2, "Device": "Receiver"}, {"Kind": 4, "Device": "Receiver"}, {"Kind": 1, "Seconds": 1}}
+	if c := call(t, ts, "POST", "activities/101/run", map[string]any{"profile": v.Profile, "steps": steps}, nil); c != 200 {
+		t.Fatalf("run %d", c)
+	}
+	var e map[string]string
+	bad := []map[string]any{{"Kind": 0, "Device": "Receiver", "Command": "No such"}}
+	if c := call(t, ts, "POST", "activities/101/run", map[string]any{"profile": v.Profile, "steps": bad}, &e); c != 400 {
+		t.Fatalf("a command the device lacks: %d %v", c, e)
+	}
+}

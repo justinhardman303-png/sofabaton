@@ -11,6 +11,7 @@ package webapp
 import (
 	"context"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/brunoga/sofabaton/hub"
+	"github.com/brunoga/sofabaton/internal/mqttc"
 	"github.com/brunoga/sofabaton/transport"
 )
 
@@ -55,6 +57,21 @@ type Options struct {
 	Demo bool
 	// Log, if not nil, gets a line per failed request.
 	Log *log.Logger
+	// Backups is the directory Baton keeps its backups in (nightly, and
+	// before a restore) and the history of its changes, to undo them;
+	// empty, the one beside Config, and with no Config none is kept (the
+	// history then lasts until the server stops).
+	Backups string
+	// NoNightly turns the nightly backup off.
+	NoNightly bool
+	// MQTT, if not nil, gives the MQTT broker the hub uses: Baton then
+	// starts and stops activities through it, as the remote does.
+	MQTT func(ctx context.Context) (mqttc.Broker, error)
+	// Media, if not nil, says what the activities' media player plays,
+	// for the app's Now view.
+	Media *HomeAssistant
+	// IR, if not nil, replaces the online IR code databases.
+	IR *IRSources
 }
 
 // Server serves the app and its API.
@@ -65,6 +82,10 @@ type Server struct {
 	// cache keeps the hub's answers across requests and connections: the
 	// hub answers slowly, and the views read the same things again.
 	cache *hub.ReadCache
+	// history is Baton's changes, to undo them.
+	history *history
+	// stop closes when the server does.
+	stop chan struct{}
 
 	mu   sync.Mutex
 	addr netip.Addr
@@ -74,6 +95,10 @@ type Server struct {
 	// info is the identity of the hub last connected to, for the status
 	// while a long change holds the connection.
 	info *hubInfo
+	// ir keeps the IR code databases' lists.
+	ir irIndex
+	// mac is the hub's MAC, as its MQTT topics spell it.
+	mac string
 	// warming and warmed: a warm-up of the cache running, and when the
 	// last ended (see warm).
 	warming bool
@@ -102,7 +127,10 @@ func New(opts Options) *Server {
 	if opts.Idle == 0 {
 		opts.Idle = 2 * time.Minute
 	}
-	s := &Server{opts: opts, conn: newConn(nil, opts.Idle), cache: &hub.ReadCache{}}
+	if opts.Backups == "" && opts.Config != "" && !opts.Demo {
+		opts.Backups = filepath.Join(filepath.Dir(opts.Config), "backups")
+	}
+	s := &Server{opts: opts, conn: newConn(nil, opts.Idle), cache: &hub.ReadCache{}, history: newHistory(opts.Backups), stop: make(chan struct{})}
 	saved := s.loadConfig()
 	s.name = saved.Name
 	addr := opts.Hub
@@ -113,11 +141,19 @@ func New(opts Options) *Server {
 		s.useHub(addr)
 	}
 	s.routes()
+	if opts.Backups != "" && !opts.NoNightly {
+		go s.nightly()
+	}
 	return s
 }
 
 // Close closes the connection to the hub.
 func (s *Server) Close() error {
+	select {
+	case <-s.stop:
+	default:
+		close(s.stop)
+	}
 	s.conn.close()
 	return nil
 }
@@ -190,6 +226,7 @@ func (s *Server) remember(c *hub.Client) {
 	s.mu.Lock()
 	changed := s.name != hi.Name
 	s.name, s.info = hi.Name, info
+	s.mac = strings.ToUpper(hex.EncodeToString(hi.ID[:6]))
 	addr := s.addr
 	s.mu.Unlock()
 	if changed || s.loadConfig().Hub != addr.String() {
@@ -283,14 +320,26 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/activities/{id}/apply", s.api(s.activityApply))
 	m.HandleFunc("POST /api/activities", s.api(s.activityCreate))
 	m.HandleFunc("DELETE /api/activities/{id}", s.api(s.activityDelete))
+	m.HandleFunc("POST /api/activities/{id}/state", s.api(s.activityState))
+	m.HandleFunc("POST /api/activities/{id}/run", s.api(s.runSteps))
+	m.HandleFunc("GET /api/now", s.api(s.nowOn))
+	m.HandleFunc("GET /api/now/playing", s.api(s.nowPlaying))
+	m.HandleFunc("GET /api/now/artwork", s.artwork)
 
 	m.HandleFunc("POST /api/order", s.api(s.order))
 	m.HandleFunc("GET /api/backup", s.backup)
 	m.HandleFunc("POST /api/restore", s.api(s.restore))
+	m.HandleFunc("GET /api/backups", s.api(s.backupList))
+	m.HandleFunc("POST /api/backups", s.api(s.backupNow))
+	m.HandleFunc("GET /api/backups/{name}", s.backupGet)
+	m.HandleFunc("GET /api/history", s.api(s.historyList))
+	m.HandleFunc("POST /api/history/{id}/undo", s.api(s.undo))
 	m.HandleFunc("GET /api/templates", s.api(s.templateList))
 	m.HandleFunc("GET /api/templates/{name...}", s.api(s.template))
 	m.HandleFunc("POST /api/import-ir", s.api(s.importIR))
 	m.HandleFunc("POST /api/parse", s.api(s.parse))
+	m.HandleFunc("GET /api/ir/search", s.api(s.irSearch))
+	m.HandleFunc("POST /api/ir/fetch", s.api(s.irFetch))
 	s.mux = m
 }
 

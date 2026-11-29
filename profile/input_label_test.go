@@ -2,6 +2,7 @@ package profile_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/brunoga/sofabaton/hub"
@@ -80,5 +81,81 @@ func TestActivityInputWithoutCommand(t *testing.T) {
 	a.Devices[0].Input = "Coaxial"
 	if _, err := profile.PlanActivity(a, st, true); err == nil {
 		t.Fatal("an input the device lacks was planned")
+	}
+}
+
+// A device whose inputs the app stored with codes of their own: its
+// profile lists them by label, applies back with no change, and they can
+// be reordered and removed, and a command added among them, keeping
+// their codes.
+func TestDeviceInputsWithoutCommand(t *testing.T) {
+	bar, _ := record.NewEntity(wire.X2)
+	bar.ID, bar.Name, bar.Class = 8, "TCL Sound", record.ClassIR
+	vol, _ := record.ParseCommand(wire.X2, make([]byte, 70))
+	vol.Device, vol.ID, vol.Label = 8, 1, "Volume Up"
+	in, _ := record.NewInputs(wire.X2, 8, record.InputsDirect)
+	in.Entries = []record.InputEntry{
+		{Command: 0x30, Code: [6]byte{1}, Ordinal: 1, Label: "HDMI IN"},
+		{Command: 0x31, Code: [6]byte{2}, Ordinal: 2, Label: "HDMI eARC"},
+		{Command: 0x32, Code: [6]byte{3}, Ordinal: 3, Label: "Optical "},
+	}
+	m := &hubsim.Model{
+		Info:     &record.HubInfo{Marker: 0x64, Model: 0x03, Firmware: 8, Name: "X2 HUB"},
+		Devices:  []*record.Entity{bar},
+		Commands: map[byte][]*record.Command{8: {vol}},
+		Data:     map[byte]map[byte][]byte{8: {1: make([]byte, 4)}},
+		Inputs:   map[byte]*record.Inputs{8: in},
+	}
+	ctx := context.Background()
+	c, err := hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(m)), hub.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	st, err := profile.Read(ctx, c, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := profile.FromHub(bar, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(d.Inputs, ","); got != "HDMI IN,HDMI eARC,Optical" {
+		t.Fatalf("inputs %q", got)
+	}
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	changes, _, err := profile.Plan(d, st, false)
+	if err != nil || len(changes) != 0 {
+		t.Fatalf("exported, plans %v, %v", changes, err)
+	}
+	d.Inputs = profile.InputList{"Optical", "Volume Up", "hdmi earc"}
+	changes, _, err = profile.Plan(d, st, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page *record.Inputs
+	for _, ch := range changes {
+		if ch.Kind == profile.Inputs {
+			page = ch.Page
+		}
+	}
+	if page == nil || len(page.Entries) != 3 {
+		t.Fatalf("plan %v", changes)
+	}
+	want := []record.InputEntry{
+		{Command: 0x32, Code: [6]byte{3}, Ordinal: 1},
+		{Command: 1, Ordinal: 2},
+		{Command: 0x31, Code: [6]byte{2}, Ordinal: 3},
+	}
+	for i, e := range page.Entries {
+		if e.Command != want[i].Command || e.Ordinal != want[i].Ordinal || (e.Command != 1 && e.Code != want[i].Code) {
+			t.Fatalf("entry %d: %+v, want %+v", i, e, want[i])
+		}
+	}
+	d.Inputs = profile.InputList{"Coaxial"}
+	if _, _, err := profile.Plan(d, st, false); err == nil {
+		t.Fatal("an input the hub lacks was planned")
 	}
 }

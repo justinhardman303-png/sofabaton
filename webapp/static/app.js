@@ -60,10 +60,44 @@ async function api(method, path, body, opts = {}) {
   return data;
 }
 
-function toast(msg, err) {
+function toast(msg, err, action) {
   const t = h('div', { class: 'toast' + (err ? ' err' : '') }, msg);
+  if (action) {
+    t.append(h('button', { class: 'toast-act', onclick: () => { t.remove(); action.run(); } }, action.label));
+  }
   $('#toasts').append(t);
-  setTimeout(() => t.remove(), err ? 6000 : 2200);
+  setTimeout(() => t.remove(), action ? 8000 : err ? 6000 : 2200);
+}
+
+// toastUndo says a change was made, with a button to undo it.
+function toastUndo(msg) {
+  toast(msg, false, { label: 'Undo', run: () => undoChange() });
+}
+
+// undoChange undoes a change of the history (the last one undoable when
+// id is not given), showing what undoing it does first.
+async function undoChange(id) {
+  try {
+    if (!id) {
+      const list = await api('GET', 'history');
+      const last = list.find((c) => c.undoable);
+      if (!last) { toast('Nothing to undo'); return false; }
+      id = last.id;
+    }
+    const plan = await busy('Checking what undoing it changes…', () => api('POST', `history/${encodeURIComponent(id)}/undo`, undefined, { timeout: 300000 }));
+    if (!plan.changes.length) { toast('Nothing to undo: the hub is as it was before.'); return false; }
+    const changes = plan.changes.filter((c) => !/^sync\b/.test(tidy(c)));
+    const ok = await dialog('Undo this change?', h('div', {},
+      h('p', {}, 'Undoing it changes this on the hub:'),
+      h('ul', { class: 'changes' }, (changes.length ? changes : plan.changes).map((c) => h('li', {}, tidy(c))))),
+    [{ label: 'Cancel', value: false }, { label: 'Undo', value: true, cls: 'primary' }]);
+    if (!ok) return false;
+    await busy('Undoing… (this can take a minute)', () => api('POST', `history/${encodeURIComponent(id)}/undo?apply=1`, undefined, { timeout: 1800000 }));
+    invalidate();
+    toast('Undone');
+    route();
+    return true;
+  } catch (e) { invalidate(); showError(e); return false; }
 }
 
 let busyDepth = 0;
@@ -325,20 +359,75 @@ async function viewActivities() {
         h('a', { class: 'btn primary', href: '#/new/activity' }, 'Create an activity'))));
       return;
     }
+    const nowBox = h('div');
     const cards = h('div', { class: 'cards' });
+    const cardOf = new Map();
     for (const a of ov.activities) {
-      cards.append(h('div', { class: 'card' },
+      const card = h('div', { class: 'card' },
         h('a', { class: 'top', href: `#/remote/${a.id}` },
           iconFor(a.icon, '▶︎'),
-          h('div', { class: 'grow' }, h('div', { class: 'name' }, a.name, a.on ? h('span', { class: 'dot', title: 'On' }) : null),
+          h('div', { class: 'grow' }, h('div', { class: 'name' }, a.name.trim(), h('span', { class: 'onbadge', hidden: true }, 'On')),
             h('div', { class: 'sub' }, 'Open remote')),
           h('span', { class: 'chev' }, '›')),
         h('div', { class: 'btns full' },
-          h('button', { class: 'btn primary', onclick: () => runMacro(a.id, 198, `Starting ${a.name}`) }, 'Start'),
-          h('button', { class: 'btn', onclick: () => runMacro(a.id, 199, `Stopping ${a.name}`) }, 'Stop'))));
+          h('button', { class: 'btn primary', onclick: () => setActivity(a, true) }, 'Start'),
+          h('button', { class: 'btn', onclick: () => setActivity(a, false) }, 'Stop')));
+      cardOf.set(a.id, card);
+      cards.append(card);
     }
-    v.append(cards, h('p', { class: 'hint' }, 'Start and Stop run the activity\'s start and stop sequences on the hub.'));
+    const hint = h('p', { class: 'hint' }, '');
+    v.append(nowBox, cards, hint);
+    showNow(nowBox, ov, cardOf, hint);
   } catch (e) { errorView(v, e, viewActivities); }
+}
+
+// setActivity starts or stops an activity: as the remote does when Baton
+// has the hub's MQTT broker, else by running its sequence.
+async function setActivity(a, on) {
+  const name = a.name.trim();
+  try {
+    const res = await busy(`${on ? 'Starting' : 'Stopping'} ${name}…`, () => api('POST', `activities/${a.id}/state`, { on }, { timeout: 90000 }));
+    toast(`${on ? 'Started' : 'Stopped'} ${name}`);
+    if (location.hash === '#/activities' || location.hash === '') setTimeout(() => { if (location.hash === '#/activities' || location.hash === '') route(); }, res.via === 'mqtt' ? 2500 : 300);
+  } catch (e) { showError(e); }
+}
+
+// showNow fills the Now card: the activity on, and what its media player
+// plays; and marks the activity's card.
+async function showNow(box, ov, cardOf, hint) {
+  let now;
+  try { now = await api('GET', 'now', undefined, { background: true, timeout: 20000 }); } catch { return; }
+  hint.textContent = now.mqtt
+    ? 'Start and Stop work as on the remote: the hub runs the activity and knows it is on.'
+    : 'Start and Stop run the activity\'s start and stop sequences on the hub.';
+  for (const [id, card] of cardOf) {
+    const on = now.activities.includes(id);
+    card.classList.toggle('on', on);
+    card.querySelector('.onbadge').hidden = !on;
+  }
+  const act = ov.activities.find((a) => now.activities.includes(a.id));
+  let play = null;
+  try { play = await api('GET', 'now/playing', undefined, { background: true, timeout: 10000 }); } catch { /* none */ }
+  if (!act && !(play && play.configured && /playing|paused/.test(play.state))) { box.replaceChildren(); return; }
+  const kids = [];
+  if (act) {
+    kids.push(h('div', { class: 'now-act' },
+      h('div', { class: 'grow' }, h('div', { class: 'sub' }, 'On now'), h('div', { class: 'name' }, act.name.trim())),
+      h('button', { class: 'btn small', onclick: () => setActivity(act, false) }, 'Stop'),
+      h('a', { class: 'btn small primary', href: `#/remote/${act.id}` }, 'Remote')));
+  }
+  if (play && play.configured && /playing|paused/.test(play.state)) {
+    const fmt = (s) => { s = Math.round(s); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+    const line2 = [play.series, play.artist, play.app].filter(Boolean).join(' · ');
+    kids.push(h('div', { class: 'now-play' },
+      play.artwork ? h('img', { class: 'art', src: `api/now/artwork?t=${Date.now()}`, alt: '' }) : null,
+      h('div', { class: 'grow' },
+        h('div', { class: 'sub' }, `${play.player} · ${play.state === 'paused' ? 'Paused' : 'Playing'}`),
+        h('div', { class: 'name' }, play.title || play.app || 'Something'),
+        line2 ? h('div', { class: 'sub' }, line2) : null,
+        play.duration ? h('div', { class: 'sub' }, `${fmt(play.position || 0)} of ${fmt(play.duration)}`) : null)));
+  }
+  box.replaceChildren(h('div', { class: 'card now' }, ...kids));
 }
 
 async function runMacro(entity, macro, msg) {
@@ -388,7 +477,8 @@ async function viewOrder(which) {
       h('div', { class: 'list' }, items.map((it, i) => h('div', { class: 'row' },
         h('div', { class: 'grow name' }, it.name),
         h('button', { class: 'iconbtn', disabled: i === 0, onclick: (e) => { anchorRow(e.currentTarget, -1); items.splice(i - 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move up' }, '▲'),
-        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: (e) => { anchorRow(e.currentTarget, 1); items.splice(i + 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move down' }, '▼')))),
+        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: (e) => { anchorRow(e.currentTarget, 1); items.splice(i + 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move down' }, '▼'),
+        dragHandle(items, i, () => keepScroll(draw))))),
       h('div', { class: 'btns full' }, h('button', { class: 'btn primary', onclick: save }, 'Save order')));
   };
   const save = async () => {
@@ -459,8 +549,8 @@ async function viewRemote(id) {
   // Power: an activity starts and stops; a device runs its power keys.
   if (r.activity) {
     box.append(h('div', { class: 'power' },
-      h('button', { class: 'btn primary', onclick: () => runMacro(id, 198, `Starting ${r.name}`) }, 'Start'),
-      h('button', { class: 'btn', onclick: () => runMacro(id, 199, `Stopping ${r.name}`) }, 'Stop')));
+      h('button', { class: 'btn primary', onclick: () => setActivity(r, true) }, 'Start'),
+      h('button', { class: 'btn', onclick: () => setActivity(r, false) }, 'Stop')));
   } else {
     const pw = [['Power On', 'On'], ['Power', 'Power'], ['Power Off', 'Off']].filter(([b]) => keys.has(b));
     if (pw.length) box.append(h('div', { class: 'pad' }, pw.map(([b, l]) => key(b, l))));
@@ -576,10 +666,63 @@ function moveIn(list, i, d) {
   list.splice(j, 0, list.splice(i, 1)[0]);
 }
 
+// dragHandle lets a row of a list be dragged to another place: by touch,
+// pen or mouse, the other rows making room as it goes.
+function dragHandle(list, i, redraw) {
+  const hnd = h('span', { class: 'drag', title: 'Drag to move', 'aria-hidden': 'true' }, '⠿');
+  hnd.addEventListener('pointerdown', (e) => {
+    const row = hnd.closest('.row');
+    const rows = [...row.parentElement.children].filter((x) => x.classList.contains('row'));
+    if (rows.length < 2 || list.length !== rows.length) return;
+    e.preventDefault();
+    hnd.setPointerCapture(e.pointerId);
+    const from = rows.indexOf(row);
+    const rects = rows.map((r) => r.getBoundingClientRect());
+    const step = from + 1 < rects.length ? rects[from + 1].top - rects[from].top : rects[from].top - rects[from - 1].top;
+    const y0 = e.clientY;
+    let to = from;
+    row.classList.add('dragging');
+    rows.forEach((r) => { if (r !== row) r.classList.add('shifting'); });
+    const move = (ev) => {
+      const dy = ev.clientY - y0;
+      row.style.transform = `translateY(${dy}px)`;
+      const mid = rects[from].top + rects[from].height / 2 + dy;
+      to = from;
+      rects.forEach((rc, k) => {
+        const c = rc.top + rc.height / 2;
+        if (k < from && mid < c) to = Math.min(to, k);
+        if (k > from && mid > c) to = Math.max(to, k);
+      });
+      rows.forEach((r, k) => {
+        if (r === row) return;
+        let off = 0;
+        if (from < to && k > from && k <= to) off = -step;
+        if (from > to && k < from && k >= to) off = step;
+        r.style.transform = off ? `translateY(${off}px)` : '';
+      });
+    };
+    const end = () => {
+      hnd.removeEventListener('pointermove', move);
+      rows.forEach((r) => { r.style.transform = ''; r.classList.remove('shifting', 'dragging'); });
+      if (to !== from) {
+        const [x] = list.splice(from, 1);
+        list.splice(to, 0, x);
+        redraw();
+      }
+    };
+    hnd.addEventListener('pointermove', move);
+    hnd.addEventListener('pointerup', end, { once: true });
+    hnd.addEventListener('pointercancel', end, { once: true });
+  });
+  return hnd;
+}
+
 function rowTools(list, i, redraw, onDelete) {
   return [
-    h('button', { class: 'iconbtn', disabled: i === 0, 'aria-label': 'Move up', onclick: (e) => { anchorRow(e.currentTarget, -1); moveIn(list, i, -1); redraw(); } }, '▲'),
-    h('button', { class: 'iconbtn', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: (e) => { anchorRow(e.currentTarget, 1); moveIn(list, i, 1); redraw(); } }, '▼'),
+    // ▲ and ▼ stay for screen readers and keyboards; touch drags.
+    h('button', { class: 'iconbtn sr', disabled: i === 0, 'aria-label': 'Move up', onclick: (e) => { anchorRow(e.currentTarget, -1); moveIn(list, i, -1); redraw(); } }, '▲'),
+    h('button', { class: 'iconbtn sr', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: (e) => { anchorRow(e.currentTarget, 1); moveIn(list, i, 1); redraw(); } }, '▼'),
+    dragHandle(list, i, redraw),
     h('button', { class: 'iconbtn del', 'aria-label': 'Delete', onclick: () => { if (onDelete) onDelete(); else list.splice(i, 1); redraw(); } }, '✕'),
   ];
 }
@@ -605,7 +748,7 @@ async function review({ planPath, applyPath, body, what }) {
   try {
     const res = await busy('Saving to the hub… (this can take a minute)', () => api('POST', applyPath, body, { timeout: 300000 }));
     invalidate();
-    toast('Saved');
+    toastUndo('Saved');
     return res;
   } catch (e) {
     invalidate();
@@ -766,6 +909,10 @@ async function editDevice(id, preset) {
   } catch (e) { errorView(v, e, () => editDevice(id, preset)); return; }
   const original = clone(view.profile);
   const st = { d: clone(view.profile), yaml: view.yaml, yamlDirty: false, tab: 'basics' };
+  // Inputs the hub holds with codes of their own (the Sofabaton app's, for
+  // a device from its catalog): no command behind them, kept by name.
+  const isCmd = (d, x) => d.Commands.some((c) => eqi(c.Name, x));
+  st.own = (st.d.Inputs || []).filter((x) => !isCmd(st.d, x));
   if (!st.d.Buttons) st.d.Buttons = {};
   S.dirty = () => !same(st.d, original) || st.yamlDirty || isNew;
 
@@ -847,10 +994,35 @@ async function editDevice(id, preset) {
           if (!(await confirmBox(`Delete ${original.Name}?`, 'The device, its commands and its place in activities are deleted from the hub. This cannot be undone (unless you have a backup).', 'Delete', true))) return;
           try {
             await busy('Deleting…', () => api('DELETE', `devices/${id}`, undefined, { timeout: 120000 }));
-            S.dirty = null; invalidate(); toast('Deleted'); go('#/devices');
+            S.dirty = null; invalidate(); toastUndo('Deleted'); go('#/devices');
           } catch (e) { showError(e); }
         } }, 'Delete device'))));
     }
+  };
+
+  // findCodes adds commands of a code file found online to the device.
+  const findCodes = async (d) => {
+    const res = await irSearch(tidy(d.Brand || d.Name || ''));
+    if (!res) return;
+    const theirs = res.profile.Commands;
+    const boxes = theirs.map((c) => h('input', { type: 'checkbox', checked: false }));
+    const taken = (n) => d.Commands.some((x) => eqi(x.Name, n));
+    const ok = await dialog(`Add codes from ${res.profile.Name}`, h('div', {},
+      h('p', {}, 'Pick the commands to add. A name the device has already gets “(new)” after it, so you can compare them.'),
+      h('div', { class: 'list checks' }, theirs.map((c, k) => h('label', { class: 'row' }, boxes[k], h('div', { class: 'grow' }, c.Name, taken(c.Name) ? h('span', { class: 'sub', style: 'color:var(--muted)' }, '  (the device has one)') : null)))),
+      res.skipped.length ? h('p', { class: 'hint' }, `${res.skipped.length} of the file's codes cannot be sent by the hub and are left out.`) : null,
+      h('p', { class: 'hint' }, res.credit)),
+    [{ label: 'Cancel', value: false }, { label: 'Add', value: true, cls: 'primary' }]);
+    if (!ok) return;
+    let n = 0;
+    theirs.forEach((c, k) => {
+      if (!boxes[k].checked) return;
+      const cmd = clone(c);
+      if (taken(cmd.Name)) { let name = `${cmd.Name} (new)`; for (let j = 2; taken(name); j++) name = `${cmd.Name} (new ${j})`; cmd.Name = name; }
+      d.Commands.push(cmd); n++;
+    });
+    if (n) toast(`Added ${n} command${n > 1 ? 's' : ''}: save, then try them from the device's remote`);
+    draw();
   };
 
   const commands = (vv, d) => {
@@ -860,7 +1032,8 @@ async function editDevice(id, preset) {
         const c = await commandDialog(d, emptyCommand(''), true);
         if (c) { d.Commands.push(c); redraw(); }
       } }, '+ Add command'),
-      !isNew ? h('button', { class: 'btn small', onclick: () => learn(d) }, 'Learn from a remote') : null));
+      !isNew ? h('button', { class: 'btn small', onclick: () => learn(d) }, 'Learn from a remote') : null,
+      d.MQTT || d.Roku || d.Sonos || d.Hue ? null : h('button', { class: 'btn small', onclick: () => findCodes(d) }, 'Find codes online…')));
     if (!d.Commands.length) { vv.append(h('div', { class: 'empty' }, 'No commands yet.')); return; }
     vv.append(h('p', { class: 'hint', style: 'margin:10px 4px' }, 'In the order the remote lists them. Tap a name to rename it; renaming keeps the keys and macros that use it.'));
     vv.append(h('div', { class: 'list steps' }, d.Commands.map((c, i) => h('div', { class: 'row cmdrow' },
@@ -913,6 +1086,10 @@ async function editDevice(id, preset) {
 
   const keys = (vv, d) => keyGrid(vv, d.Buttons, cmdOptions(d));
 
+  const inputOptions = (d) => [
+    ...(st.own.length ? [{ group: 'Inputs from the Sofabaton app', options: st.own.map((x) => ({ value: x, label: x })) }] : []),
+    ...cmdOptions(d).slice(1, 2)];
+
   const power = (vv, d) => {
     const opts = cmdOptions(d, '— None —').slice(0, 2);
     vv.append(...section('Power',
@@ -932,10 +1109,12 @@ async function editDevice(id, preset) {
           inputs == null ? 'keep' : inputs.length ? 'yes' : 'no', (x) => { d.Inputs = x === 'keep' ? null : x === 'no' ? [] : (d.Inputs && d.Inputs.length ? d.Inputs : []); if (x === 'yes' && !d.Inputs.length && d.Commands.length) d.Inputs.push(d.Commands[0].Name); redraw(); }))),
       inputs && inputs.length ? h('div', { class: 'list steps', style: 'margin-top:10px' }, inputs.map((x, i) => h('div', { class: 'row' },
         h('span', { class: 'n' }, i + 1),
-        h('div', { class: 'fields' }, selectEl(cmdOptions(d).slice(1, 2), x, (y) => { inputs[i] = y; })),
+        h('div', { class: 'fields' }, selectEl(inputOptions(d), x, (y) => { inputs[i] = y; })),
         ...rowTools(inputs, i, redraw)))) : null,
       inputs && inputs.length ? h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: () => { inputs.push(d.Commands[0] ? d.Commands[0].Name : ''); redraw(); } }, '+ Add input')) : null,
-      h('p', { class: 'hint' }, 'The commands that pick each input. Activities switch the device to one of them.')));
+      h('p', { class: 'hint' }, st.own.length
+        ? 'The inputs the Sofabaton app set up keep their own codes; you can also pick a command for an input. Activities switch the device to one of them.'
+        : 'The commands that pick each input. Activities switch the device to one of them.')));
   };
 
   const macros = (vv, d) => {
@@ -1141,7 +1320,7 @@ async function editActivity(id, preset) {
       },
     }, l))));
     ({
-      devices, keys: (x) => keyGrid(x, a.Buttons, targetOptions()),
+      devices, keys: (x) => { keyGrid(x, a.Buttons, targetOptions()); x.append(h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: copyKeys }, 'Copy keys from…'))); },
       start: (x) => sequence(x, a.PowerOn, 'Start sequence', 'Runs when the activity starts, in order.'),
       stop: (x) => sequence(x, a.PowerOff, 'Stop sequence', 'Runs when the activity stops, or another one starts.'),
       macros, basics, yaml: (x) => yamlEditor(x, st, async (text) => { if (await useYAML(text)) toast('Profile updated: review the other tabs, then Save.'); }),
@@ -1237,17 +1416,115 @@ async function editActivity(id, preset) {
             if (!m || !m.Input) fields.push(h('span', { class: 'sub', style: 'color:var(--danger);font-size:13px;align-self:center' }, 'Pick its input in Devices'));
           }
         }
-        return h('div', { class: 'row' }, h('span', { class: 'n' }, i + 1), h('div', { class: 'fields' }, fields), ...rowTools(steps, i, redraw));
+        const tryIt = isNew || s.Kind === STEP.wait ? null : h('button', { class: 'iconbtn try', 'aria-label': 'Try this step', title: 'Try this step now', onclick: () => trySteps([s]) }, '▷');
+        return h('div', { class: 'row' }, h('span', { class: 'n' }, i + 1), h('div', { class: 'fields' }, fields), tryIt, ...rowTools(steps, i, redraw));
       })));
     }
     const add = (step) => { steps.push(step); redraw(); };
     const first = devNames()[0] || '';
+    vv.append(h('div', { class: 'btns' },
+      isNew || !steps.length ? null : h('button', { class: 'btn small', onclick: () => trySteps(steps) }, '▷ Run all steps'),
+      h('button', { class: 'btn small', onclick: () => copySteps(steps) }, 'Copy steps from…')));
     vv.append(h('div', { class: 'btns' },
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.on, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Power on'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.off, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Power off'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.command, Device: first, Command: cmdNames(first)[0] || '', Seconds: 0, Hold: 0 }) }, '+ Command'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.input, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Input'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.wait, Device: '', Command: '', Seconds: 1, Hold: 0 }) }, '+ Wait')));
+  };
+
+  // trySteps runs steps now, as they are in the editor, before saving.
+  const trySteps = async (steps) => {
+    const what = steps.length === 1 ? 'Sending the step…' : `Running ${steps.length} steps…`;
+    try {
+      await busy(what, () => api('POST', `activities/${id}/run`, { profile: st.a, steps }, { timeout: 120000 }));
+      toast(steps.length === 1 ? 'Sent' : 'Ran the steps');
+    } catch (e) { showError(e); }
+  };
+
+  // others are the other activities, to copy from.
+  const otherActivities = async () => (await loadOverview()).activities.filter((x) => x.id !== id);
+
+  // ensureMembers adds the devices steps or keys of another activity use
+  // that this one lacks.
+  const ensureMembers = async (names) => {
+    const missing = [...new Set(names.filter((n) => n && !devNames().some((x) => eqi(x, n))))];
+    if (!missing.length) return [];
+    await namesFor(infos, missing);
+    for (const n of missing) st.a.Devices.push({ Device: n, Input: '' });
+    return missing;
+  };
+
+  // pickFrom asks which activity to copy from, and reads it.
+  const pickFrom = async (title) => {
+    const acts = await otherActivities();
+    if (!acts.length) { toast('There is no other activity to copy from'); return null; }
+    const sel = selectEl(acts.map((x) => ({ value: String(x.id), label: x.name.trim() })), String(acts[0].id), () => {});
+    const ok = await dialog(title, h('label', { class: 'field' }, h('span', {}, 'From'), sel), [{ label: 'Cancel', value: false }, { label: 'Next', value: true, cls: 'primary' }]);
+    if (!ok) return null;
+    try {
+      const p = await busy('Reading the activity…', () => api('GET', `activities/${sel.value}/profile`, undefined, { timeout: 120000 }));
+      for (const [n, x] of Object.entries(p.devices || {})) if (!infos[n]) infos[n] = { commands: x.commands.map((label) => ({ label })), inputs: x.inputs };
+      return p.profile;
+    } catch (e) { showError(e); return null; }
+  };
+
+  // checklist asks which of items to take.
+  const checklist = async (title, intro, items) => {
+    const boxes = items.map((it) => h('input', { type: 'checkbox', checked: true }));
+    const ok = await dialog(title, h('div', {}, h('p', {}, intro),
+      h('div', { class: 'list checks' }, items.map((it, k) => h('label', { class: 'row' }, boxes[k], h('div', { class: 'grow' }, it.label))))),
+    [{ label: 'Cancel', value: false }, { label: 'Copy', value: true, cls: 'primary' }]);
+    return ok ? items.filter((_, k) => boxes[k].checked) : null;
+  };
+
+  const stepLabel = (s) => (s.Kind === STEP.wait ? `Wait ${s.Seconds} s`
+    : s.Kind === STEP.on ? `Power on ${s.Device}` : s.Kind === STEP.off ? `Power off ${s.Device}`
+      : s.Kind === STEP.input ? `Switch ${s.Device}'s input` : `${s.Device}: ${s.Command}`);
+
+  const copySteps = async (steps) => {
+    const from = await pickFrom('Copy steps');
+    if (!from) return;
+    const groups = [['Start', from.PowerOn || []], ['Stop', from.PowerOff || []], ...(from.Macros || []).map((m) => [m.Name, m.Steps || []])];
+    const items = [];
+    for (const [g, list] of groups) for (const s of list) items.push({ label: `${g}: ${stepLabel(s)}`, step: s });
+    if (!items.length) { toast(`${from.Name.trim()} has no steps`); return; }
+    const picked = await checklist('Copy steps', `Pick the steps of ${from.Name.trim()} to add at the end:`, items);
+    if (!picked || !picked.length) return;
+    const added = await ensureMembers(picked.map((x) => x.step.Device));
+    for (const x of picked) {
+      steps.push(clone(x.step));
+      if (x.step.Kind === STEP.input) {
+        const theirs = (from.Devices || []).find((m) => eqi(m.Device, x.step.Device));
+        const mine = st.a.Devices.find((m) => eqi(m.Device, x.step.Device));
+        if (theirs && mine && !mine.Input) mine.Input = theirs.Input;
+      }
+    }
+    toast(`Copied ${picked.length} step${picked.length > 1 ? 's' : ''}${added.length ? `, and added ${added.join(', ')} to the devices` : ''}`);
+    draw();
+  };
+
+  const copyKeys = async () => {
+    const from = await pickFrom('Copy keys');
+    if (!from) return;
+    const theirMacros = new Set((from.Macros || []).map((m) => m.Name.toLowerCase()));
+    const items = Object.entries(from.Buttons || {}).map(([b, k]) => ({ label: `${b}: ${k.Short}${k.Long ? ` (hold: ${k.Long})` : ''}`, b, k }));
+    if (!items.length) { toast(`${from.Name.trim()} has no keys`); return; }
+    const picked = await checklist('Copy keys', `Pick the keys of ${from.Name.trim()} to copy; they replace this activity's keys of the same name. Keys that run its macros copy the macros too.`, items);
+    if (!picked || !picked.length) return;
+    const devOf = (t) => (t && t.includes(': ') ? t.split(': ')[0] : '');
+    const macroNames = new Set();
+    for (const x of picked) for (const t of [x.k.Short, x.k.Long]) if (t && theirMacros.has(t.toLowerCase())) macroNames.add(t.toLowerCase());
+    const macrosCopied = (from.Macros || []).filter((m) => macroNames.has(m.Name.toLowerCase()));
+    const added = await ensureMembers([...picked.flatMap((x) => [devOf(x.k.Short), devOf(x.k.Long)]), ...macrosCopied.flatMap((m) => m.Steps.map((s) => s.Device))]);
+    for (const m of macrosCopied) {
+      st.a.Macros = st.a.Macros || [];
+      const k = st.a.Macros.findIndex((x) => eqi(x.Name, m.Name));
+      if (k >= 0) st.a.Macros[k] = clone(m); else st.a.Macros.push(clone(m));
+    }
+    for (const x of picked) st.a.Buttons[x.b] = clone(x.k);
+    toast(`Copied ${picked.length} key${picked.length > 1 ? 's' : ''}${added.length ? `, and added ${added.join(', ')} to the devices` : ''}`);
+    draw();
   };
 
   const macros = (vv) => {
@@ -1299,18 +1576,71 @@ async function editActivity(id, preset) {
       h('div', { class: 'row' }, h('label', {}, 'Name'), h('input', { value: a.Name, autocapitalize: 'words', oninput: (e) => { a.Name = e.target.value; } })),
       ...lookRows(a)));
     if (!isNew) {
+      vv.append(...section('Duplicate', h('p', { class: 'hint', style: 'margin:0 4px 10px' }, 'A new activity with the same devices, sequences, keys, macros and favorites, to change from there (a daytime version, say).'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: async () => {
+          const n = await promptBox('Duplicate activity', 'Name of the copy', `${tidy(a.Name)} (copy)`, 'Next');
+          if (!n) return;
+          if ((await loadOverview()).activities.some((x) => eqi(x.name.trim(), n))) { toast(`An activity named ${n} exists already`, true); return; }
+          const p = clone(st.a); p.Name = n; p.ID = 0;
+          S.dirty = null;
+          history.replaceState(null, '', '#/new/activity');
+          lastHash = location.hash;
+          editActivity(0, { profile: p, yaml: '', devices: Object.fromEntries(Object.entries(infos).map(([k, x]) => [k, { commands: x.commands.map((c) => c.label), inputs: x.inputs }])) });
+        } }, 'Duplicate this activity…'))));
       vv.append(...section('Danger zone', h('div', { class: 'btns' },
         h('button', { class: 'btn danger', onclick: async () => {
           if (!(await confirmBox(`Delete ${original.Name}?`, 'The activity, its keys and its macros are deleted from the hub. Its devices stay.', 'Delete', true))) return;
           try {
             await busy('Deleting…', () => api('DELETE', `activities/${id}`, undefined, { timeout: 120000 }));
-            S.dirty = null; invalidate(); toast('Deleted'); go('#/activities');
+            S.dirty = null; invalidate(); toastUndo('Deleted'); go('#/activities');
           } catch (e) { showError(e); }
         } }, 'Delete activity'))));
     }
   };
 
   draw();
+}
+
+// ---------- IR code search ----------
+
+// irSearch asks for a maker or model, searches the online databases of IR
+// code files, and resolves with the file picked, read into a profile (or
+// null).
+function irSearch(query = '') {
+  return new Promise((resolve) => {
+    let picked = null;
+    const q = h('input', { value: query, placeholder: 'NexiGo PJ40, Sony receiver…', autocapitalize: 'off', enterkeyhint: 'search' });
+    const out = h('div', { class: 'irresults' }, h('p', { class: 'hint' }, 'Searches Flipper-IRDB and irdb, two free collections of remote controls\' codes.'));
+    const d = h('dialog', { class: 'wide' },
+      h('div', { class: 'dhead' }, 'Find codes online'),
+      h('div', { class: 'dbody' },
+        h('div', { class: 'searchrow' }, q, h('button', { class: 'btn primary small', type: 'button', onclick: () => run() }, 'Search')),
+        out),
+      h('div', { class: 'dfoot' }, h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancel')));
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+    d.addEventListener('close', () => { d.remove(); resolve(picked); });
+    document.body.append(d);
+    d.showModal();
+    setTimeout(() => q.focus(), 50);
+    const run = async () => {
+      const text = q.value.trim();
+      if (!text) return;
+      out.replaceChildren(h('p', { class: 'hint' }, 'Searching… (the first search reads the databases\' lists, a few seconds)'));
+      try {
+        const res = await api('GET', `ir/search?q=${encodeURIComponent(text)}`, undefined, { timeout: 60000 });
+        const notes = res.failed.length ? [h('p', { class: 'hint' }, `${res.failed.join(' and ')} could not be reached; these are from the others.`)] : [];
+        if (!res.results.length) { out.replaceChildren(...notes, h('p', { class: 'hint' }, 'Nothing found. Try only the maker, or another word of the model.')); return; }
+        out.replaceChildren(...notes, h('div', { class: 'list' }, res.results.map((e) => h('button', { class: 'row', type: 'button', onclick: async () => {
+          try {
+            picked = await busy('Reading the codes…', () => api('POST', 'ir/fetch', e, { timeout: 60000 }));
+            d.close();
+          } catch (err) { showError(err); }
+        } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, e.name), h('div', { class: 'sub' }, `${e.type} · ${e.source}${e.model && !e.name.includes(e.model) ? ' · ' + e.model : ''}`)), h('span', { class: 'chev' }, '›')))),
+        h('p', { class: 'hint' }, res.credits.join(' ')));
+      } catch (err) { out.replaceChildren(h('p', { class: 'hint', style: 'color:var(--danger)' }, err.message)); }
+    };
+    if (query) run();
+  });
 }
 
 // ---------- new device ----------
@@ -1339,6 +1669,16 @@ async function newDevice() {
         const d = emptyDevice(); d.Name = n;
         editDevice(0, { profile: d, yaml: '' });
       } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Blank IR device'), h('div', { class: 'sub' }, 'Add commands by code, or learn them after it is created')), h('span', { class: 'chev' }, '›')),
+      h('button', { class: 'row', onclick: async () => {
+        const res = await irSearch();
+        if (!res) return;
+        if (res.skipped.length) toast(`Left out ${res.skipped.length} codes the hub cannot send`);
+        const name = await promptBox('Name the device', 'Name', res.profile.Name, 'Next');
+        if (!name) return;
+        res.profile.Name = name;
+        editDevice(0, res);
+      } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Search codes online'),
+        h('div', { class: 'sub' }, 'Find the device by maker or model in Flipper-IRDB and irdb')), h('span', { class: 'chev' }, '›')),
       h('button', { class: 'row', onclick: () => file.click() }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'File of IR codes'),
         h('div', { class: 'sub' }, 'Flipper .ir, irdb .csv, SmartIR .json, LIRC, Girr, Pronto…')), h('span', { class: 'chev' }, '›')),
       h('button', { class: 'row', onclick: async () => {
@@ -1367,22 +1707,40 @@ async function viewBackup() {
   const v = frame({ title: 'Backup', tab: 'backup' });
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
   const prune = h('input', { type: 'checkbox' });
-  file.addEventListener('change', async () => {
-    const f = file.files[0];
-    file.value = '';
-    if (!f) return;
+  const restore = async (blob) => {
     try {
       const q = prune.checked ? '&prune=1' : '';
-      const plan = await busy('Comparing the backup with the hub…', () => api('POST', `restore?apply=0${q}`, f, { timeout: 300000 }));
+      const plan = await busy('Comparing the backup with the hub…', () => api('POST', `restore?apply=0${q}`, blob, { timeout: 300000 }));
       const ok = await dialog(`Restore “${plan.name}”?`, h('div', {}, h('p', {}, 'The plan:'), h('ul', { class: 'changes' }, plan.lines.map((l) => h('li', {}, tidy(l))))),
         [{ label: 'Cancel', value: false }, { label: 'Restore', value: true, cls: 'primary' }]);
       if (!ok) return;
-      const res = await busy('Restoring… this can take several minutes. Keep this page open.', () => api('POST', `restore?apply=1${q}`, f, { timeout: 1800000 }));
+      const res = await busy('Restoring… this can take several minutes. Keep this page open.', () => api('POST', `restore?apply=1${q}`, blob, { timeout: 1800000 }));
       invalidate();
       await dialog('Restored', h('ul', { class: 'changes' }, res.lines.map((l) => h('li', {}, tidy(l)))), [{ label: 'OK', value: 1, cls: 'primary' }]);
+      route();
     } catch (e) { showError(e); }
+  };
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    file.value = '';
+    if (f) restore(f);
   });
+  const changesBox = h('div', { class: 'list' }, h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'Loading…')));
+  const keptBox = h('div', { class: 'list' }, h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'Loading…')));
+  const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const kinds = { nightly: 'Nightly', 'before-restore': 'Before a restore', manual: 'Taken by hand' };
+  const keptMore = h('div', { hidden: true },
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: async () => {
+      try { await busy('Reading the whole hub… (a minute or two)', () => api('POST', 'backups', undefined, { timeout: 600000 })); toast('Backup kept'); loadKept(); } catch (e) { showError(e); }
+    } }, 'Back up now')),
+    h('p', { class: 'hint' }, 'Baton backs the hub up every night after 3 a.m., and before every restore, keeping the last 14 nightly ones.'));
   v.append(
+    h('h2', {}, 'Recent changes'),
+    changesBox,
+    h('p', { class: 'hint' }, 'Every change Baton saves can be undone: you see what undoing it changes first. Undoing is a change too, so it can be undone in its turn.'),
+    h('h2', {}, 'Kept backups'),
+    keptBox,
+    keptMore,
     h('h2', {}, 'Save a backup'),
     h('div', { class: 'card' },
       h('p', { style: 'margin-top:0' }, 'Downloads everything the hub holds (devices, commands with their codes, keys, activities and macros) as one file.'),
@@ -1394,6 +1752,32 @@ async function viewBackup() {
       h('button', { class: 'btn', onclick: () => file.click() }, 'Choose backup file…')),
     file,
     h('p', { class: 'hint' }, 'Bluetooth devices the hub lacks are skipped by a restore here: create them from their device page so they can pair. Backups are the same files as sbx dump.'));
+
+  async function loadChanges() {
+    try {
+      const list = await api('GET', 'history');
+      if (!list.length) { changesBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'No changes saved from Baton yet.'))); return; }
+      changesBox.replaceChildren(...list.slice(0, 15).map((c) => h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, c.what), h('div', { class: 'sub' }, when(c.time) + (c.undone ? ' · undone' : ''))),
+        c.undoable ? h('button', { class: 'btn small', onclick: async () => { if (await undoChange(c.id)) loadChanges(); } }, 'Undo') : null)));
+    } catch (e) { changesBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow', style: 'color:var(--danger)' }, e.message))); }
+  }
+  async function loadKept() {
+    try {
+      const res = await api('GET', 'backups');
+      keptMore.hidden = !res.kept;
+      if (!res.kept) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub', style: 'white-space:normal' }, 'This server keeps no backups (it has no folder for them).'))); return; }
+      if (!res.files.length) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'None yet: the first is taken tonight.'))); return; }
+      keptBox.replaceChildren(...res.files.map((f) => h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, when(f.time)), h('div', { class: 'sub' }, `${kinds[f.kind] || f.kind} · ${Math.round(f.size / 1024)} KB`)),
+        h('a', { class: 'btn small', href: `api/backups/${encodeURIComponent(f.name)}?download=1`, download: f.name }, 'Download'),
+        h('button', { class: 'btn small', onclick: async () => {
+          try { const res = await fetch(`api/backups/${encodeURIComponent(f.name)}`); if (!res.ok) throw new Error('That backup is gone.'); restore(await res.blob()); } catch (e) { showError(e); }
+        } }, 'Restore'))));
+    } catch (e) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow', style: 'color:var(--danger)' }, e.message))); }
+  }
+  loadChanges();
+  loadKept();
 }
 
 // ---------- settings ----------
