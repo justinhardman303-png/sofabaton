@@ -493,7 +493,7 @@ macros:
 		"activity: A\ndevices: []\n",
 		"activity: A\ndevices: [{device: TV}]\npower_on: [{power on: AVR}]\n",
 		"activity: A\ndevices: [{device: TV}]\nbuttons: {OK: 'AVR: Menu'}\n",
-		"activity: A\ndevices: [{device: TV}]\npower_on: [{wait: 0}]\n",
+		"activity: A\ndevices: [{device: TV}]\npower_on: [{wait: 255}]\n",
 		"activity: A\ndevices: [{device: TV}]\npower_on: [{TV: Menu, wait: 1}]\n",
 	} {
 		if _, err := profile.LoadActivity(strings.NewReader(bad)); err == nil {

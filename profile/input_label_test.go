@@ -220,3 +220,11 @@ func TestCatalogInputs(t *testing.T) {
 		t.Fatal("a command mixed among the catalog's inputs")
 	}
 }
+
+// The X2 app writes waits of 0 seconds; a profile read with them loads.
+func TestWaitZero(t *testing.T) {
+	a, err := profile.LoadActivity(strings.NewReader("activity: A\ndevices: [{device: TV}]\npower_on: [{power on: TV}, {wait: 0}]\n"))
+	if err != nil || a.PowerOn[1].Kind != profile.StepWait || a.PowerOn[1].Seconds != 0 {
+		t.Fatalf("%+v %v", a, err)
+	}
+}

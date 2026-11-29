@@ -151,8 +151,10 @@ func (s *Step) UnmarshalYAML(n *yaml.Node) error {
 			s.Kind, s.Device, s.Command = StepCommand, k.Value, v.Value
 		case kind == StepWait:
 			sec, err := strconv.ParseUint(v.Value, 10, 8)
-			if err != nil || sec == 0 || sec == 0xFF {
-				return fmt.Errorf("line %d: wait %q is not 1-254 seconds", v.Line, v.Value)
+			// 0 too: the X2 app writes waits of 0 seconds (on our user's
+			// hub), and a profile read from it must load again.
+			if err != nil || sec == 0xFF {
+				return fmt.Errorf("line %d: wait %q is not 0-254 seconds", v.Line, v.Value)
 			}
 			s.Kind, s.Seconds = kind, uint8(sec)
 		default:
