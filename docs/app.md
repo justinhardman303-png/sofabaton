@@ -68,7 +68,15 @@ App store › ⋮ › Repositories, add `https://github.com/justinhardman303-png
   activities** with default sequences to start from.
 - **Order** of devices and activities on the remote.
 - **Backup** (the same file as `sbx dump`) and **restore**, with the plan
-  shown first.
+  shown first; backups kept every night and before every restore (in a
+  `backups` folder beside `-config`), and a history of Baton's changes,
+  each of which can be undone.
+- **Now**: the activity that is on, and what a media player plays (on
+  Home Assistant, with the app's `media_player` option).
+- **Code search**: Flipper-IRDB's and irdb's files, by maker and model,
+  to start a device from or add commands to one.
+- **Sequences**: rows dragged to their place, a step tried before saving,
+  steps and keys copied from another activity, an activity duplicated.
 
 Every save shows what will change on the hub first, then sends the
 change to the remote. Renaming a command or a macro renames it in the
@@ -83,10 +91,11 @@ what else it removed.
 - Baton remembers what the hub holds (the hub answers slowly), and
   refreshes it with its own changes; after changes made from the
   Sofabaton app, tap ↻.
-- Start and Stop run the activity's start and stop sequences as the hub
-  stores them (family 0x5F). Whether the hub then counts the activity as
-  the current one, as when it is started from the remote, is not checked
-  yet.
+- Start and Stop go through the hub's MQTT broker when Baton has it
+  (`-mqtt mqtt://user:password@host:port`, or on Home Assistant its
+  Mosquitto app's), as the remote's do (docs/protocol/mqtt.md); else they
+  run the activity's start and stop sequences as the hub stores them
+  (family 0x5F).
 - Changes are written to X2 hubs only, as everywhere in sbx; X1 and X1S
   hubs can be viewed.
 - The server has no password: anyone on the network who can open the page
@@ -100,4 +109,8 @@ The page uses a JSON API under `/api/`, which scripts can use too:
 entities/{id}/press` (`{"button": "Vol+"}`, `{"command": id}` or
 `{"macro": id}`), `GET|POST devices/{id}/profile|plan|apply`, `POST
 devices`, `DELETE devices/{id}`, the same for `activities`, `POST order`,
-`GET backup`, `POST restore[?apply=1]`. See `webapp/server.go`.
+`GET backup`, `POST restore[?apply=1]`, `GET|POST backups`, `GET
+history`, `POST history/{id}/undo[?apply=1]`, `POST
+activities/{id}/state` (`{"on": true}`), `POST activities/{id}/run`, `GET
+now`, `GET now/playing`, `GET ir/search?q=`, `POST ir/fetch`. See
+`webapp/server.go`.

@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.0
+
+- **Undo**: every change Baton saves (edits, new and deleted devices and
+  activities, the order, learned codes, restores) can be undone, from the
+  "Saved" message or Backup › Recent changes, with what undoing it does
+  shown first.
+- **Automatic backups**: every night after 3 a.m. (the last 14 kept) and
+  before every restore, listed under Backup › Kept backups to download or
+  restore; and "Back up now".
+- **Activities start as from the remote**: with the hub's MQTT broker
+  (Home Assistant's Mosquitto app), Start and Stop go through the hub's
+  own activity control, so the hub knows which activity is on.
+- **Now**: the Activities page shows the activity that is on, and, with
+  the new `media_player` option, what its media player plays.
+- **Sequences**: drag steps (and commands, inputs, keys' lists and the
+  device and activity order) to their place; ▷ tries one step, or runs a
+  whole sequence, before saving; copy steps or keys from another activity;
+  duplicate an activity from its More tab.
+- **Find codes online**: search Flipper-IRDB and irdb by maker or model,
+  to start a new device from a file or add some of its commands to a
+  device (Commands › Find codes online).
+- Fixed: an MQTT device (such as one the Sofabaton app made for Home
+  Assistant) with inputs could not be saved.
+- Fixed: inputs the Sofabaton app set up with codes of their own (a
+  soundbar from its catalog) were left out of the device editor; they are
+  listed, and can be reordered or removed, with commands added among them.
+
 ## 0.3.2
 
 - The editors no longer jump to the top of the page on every change: the

@@ -189,7 +189,7 @@ func (s *Server) backupGet(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(s.opts.Backups, name))
+	data, err := os.ReadFile(filepath.Join(s.opts.Backups, name)) //nolint:gosec // G304: a file of the backups folder, checked above
 	if err != nil {
 		http.NotFound(w, r)
 		return

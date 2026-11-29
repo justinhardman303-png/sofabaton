@@ -25,7 +25,7 @@ type irIndex struct {
 	read    map[irsource.Source]time.Time
 }
 
-// IRSources, when set, replaces the databases' lists and files: for
+// IRSources replaces the databases' lists and files, when set: for
 // tests and the demo.
 type IRSources struct {
 	Index func(ctx context.Context, s irsource.Source) ([]irsource.Entry, error)

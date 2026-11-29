@@ -33,7 +33,7 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	config := fs.String("config", "", "file to save the chosen hub in (default in the user's config directory)")
 	verbose := fs.Bool("v", false, "log failed requests")
 	allow := fs.String("allow", "", "serve only clients from these networks (comma-separated, e.g. 172.30.32.0/23); default: everyone")
-	mqttURL := fs.String("mqtt", "", "the MQTT broker the hub uses, as mqtt://user:password@host:port: activities then start and stop as from the remote (on Home Assistant, its Mosquitto app's is used)")
+	mqttURL := fs.String("mqtt", "", "the MQTT broker the hub uses, as mqtt://user:password@host:port: activities then start and stop as from the remote (on Home Assistant, the one its MQTT broker app offers)")
 	haOptions := fs.String("ha-options", "", "read hub, lan_access and idle_seconds from this JSON file (the Home Assistant app's options)")
 	if err := fs.Parse(args); err != nil {
 		return err

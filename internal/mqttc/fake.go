@@ -2,6 +2,7 @@ package mqttc
 
 import (
 	"bufio"
+	"context"
 	"net"
 	"sync"
 )
@@ -22,7 +23,8 @@ type Fake struct {
 
 // NewFake starts a fake broker on a local port.
 func NewFake() (*Fake, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +61,7 @@ func (f *Fake) client(c *Conn) {
 		f.mu.Lock()
 		delete(f.subs, c)
 		f.mu.Unlock()
-		c.c.Close()
+		_ = c.c.Close()
 	}()
 	for {
 		typ, b, err := c.read()

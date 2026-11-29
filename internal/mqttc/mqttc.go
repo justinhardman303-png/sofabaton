@@ -90,20 +90,20 @@ func Dial(ctx context.Context, b Broker, clientID string) (*Conn, error) {
 		}
 	}
 	if err := c.send(0x10, vh); err != nil {
-		nc.Close()
+		_ = nc.Close()
 		return nil, err
 	}
 	typ, body, err := c.read()
 	if err != nil {
-		nc.Close()
+		_ = nc.Close()
 		return nil, err
 	}
 	if typ>>4 != 2 || len(body) != 2 {
-		nc.Close()
+		_ = nc.Close()
 		return nil, fmt.Errorf("mqttc: the broker answered the connect with packet %#x", typ)
 	}
 	if rc := body[1]; rc != 0 {
-		nc.Close()
+		_ = nc.Close()
 		why := map[byte]string{1: "protocol version", 2: "client id", 3: "server unavailable", 4: "bad user name or password", 5: "not authorized"}[rc]
 		return nil, fmt.Errorf("%w (%s)", ErrRefused, why)
 	}
@@ -190,7 +190,7 @@ func Request(ctx context.Context, b Broker, clientID, topic string, payload []by
 	if err != nil {
 		return Message{}, err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if err := c.Subscribe(answerTopic); err != nil {
 		return Message{}, err
 	}
@@ -217,7 +217,7 @@ func Send(ctx context.Context, b Broker, clientID, topic string, payload []byte)
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	return c.Publish(topic, payload)
 }
 

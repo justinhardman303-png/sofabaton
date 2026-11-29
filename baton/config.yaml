@@ -1,5 +1,5 @@
 name: Baton for Sofabaton
-version: "0.3.2"
+version: "0.4.0"
 slug: baton
 description: Control and configure a Sofabaton X1, X1S or X2 hub from Home Assistant, without the Sofabaton app.
 url: https://github.com/justinhardman303-png/sofabaton/tree/main/baton

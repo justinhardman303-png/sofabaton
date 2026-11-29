@@ -55,8 +55,8 @@ func (h *HomeAssistant) get(ctx context.Context, path string) (*http.Response, e
 		return nil, err
 	}
 	if res.StatusCode != 200 {
-		res.Body.Close()
-		return nil, fmt.Errorf("Home Assistant answered %s for %s", res.Status, path)
+		_ = res.Body.Close()
+		return nil, fmt.Errorf("home assistant answered %s for %s", res.Status, path)
 	}
 	return res, nil
 }
@@ -67,7 +67,7 @@ func (h *HomeAssistant) state(ctx context.Context) (string, map[string]any, erro
 	if err != nil {
 		return "", nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	var v struct {
 		State      string         `json:"state"`
 		Attributes map[string]any `json:"attributes"`
@@ -111,7 +111,7 @@ func (h *HomeAssistant) Artwork(ctx context.Context) (string, []byte, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	return res.Header.Get("Content-Type"), data, err
 }

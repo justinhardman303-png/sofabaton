@@ -183,7 +183,7 @@ func (s *Server) nowOn(r *http.Request) (any, error) {
 }
 
 // SupervisorMQTT returns the broker Home Assistant's Supervisor offers
-// apps (the Mosquitto app's), asked once and kept: for Options.MQTT.
+// apps (its MQTT broker app's), asked once and kept: for Options.MQTT.
 func SupervisorMQTT(token string) func(ctx context.Context) (mqttc.Broker, error) {
 	var mu sync.Mutex
 	var kept *mqttc.Broker
@@ -199,7 +199,7 @@ func SupervisorMQTT(token string) func(ctx context.Context) (mqttc.Broker, error
 		if err != nil {
 			return mqttc.Broker{}, fmt.Errorf("%w (asking Home Assistant for it: %v)", errNoMQTT, err)
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		var v struct {
 			Data struct {
 				Host     string `json:"host"`
@@ -209,11 +209,11 @@ func SupervisorMQTT(token string) func(ctx context.Context) (mqttc.Broker, error
 			} `json:"data"`
 		}
 		if err := json.NewDecoder(res.Body).Decode(&v); err != nil || res.StatusCode != 200 || v.Data.Host == "" {
-			return mqttc.Broker{}, fmt.Errorf("%w (Home Assistant has none: install the Mosquitto broker app)", errNoMQTT)
+			return mqttc.Broker{}, fmt.Errorf("%w (Home Assistant has none: install its MQTT broker app)", errNoMQTT)
 		}
 		b := mqttc.Broker{Addr: net.JoinHostPort(v.Data.Host, fmt.Sprint(v.Data.Port)), User: v.Data.Username, Password: v.Data.Password}
 		// On the host's network, the broker's name may not resolve: the
-		// Mosquitto app listens on the host's port too.
+		// broker app listens on the host's port too.
 		if _, err := net.DefaultResolver.LookupHost(ctx, v.Data.Host); err != nil {
 			b.Addr = net.JoinHostPort("127.0.0.1", fmt.Sprint(v.Data.Port))
 		}
