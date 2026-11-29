@@ -481,17 +481,20 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 
 	// inputsSame is an inputs page the profile leaves as the hub has it:
 	// the device's record keeps its input mode then, as the app set it.
-	inputsSame := false
+	inputsSame, catalogInputs := false, false
 	if d.Inputs != nil {
 		var entries []record.InputEntry
 		var names []string
+		var own, cmds int
 		for i, n := range d.Inputs {
 			if e, ok := ownInput(st, n); ok {
 				e.Ordinal = byte(i + 1)
 				entries = append(entries, e)
 				names = append(names, strings.TrimSpace(e.Label))
+				own++
 				continue
 			}
+			cmds++
 			j := d.find(n)
 			if j < 0 {
 				return nil, nil, fmt.Errorf("profile: inputs: %q is not a command of the profile, nor an input the hub has", n)
@@ -507,6 +510,17 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 			mode = record.InputsNone
 		}
 		in := st.Inputs
+		// The app stores a catalog device's inputs in a mode of their own
+		// (2, on our user's soundbar: entries with no command and no code,
+		// which the hub sends from its catalog by ordinal). They keep it;
+		// commands are not mixed in among them, as what the hub makes of
+		// that is not known.
+		if own > 0 && in != nil && in.Mode != record.InputsDirect && in.Mode != record.InputsNone {
+			if cmds > 0 {
+				return nil, nil, fmt.Errorf("profile: inputs: %s's inputs are the Sofabaton app's own, from its catalog: they can be reordered or removed, but commands cannot be added among them", d.Name)
+			}
+			mode, catalogInputs = in.Mode, true
+		}
 		inputsSame = in != nil && in.Mode == mode && sameInputs(in.Entries, entries)
 		if !inputsSame {
 			var page *record.Inputs
@@ -533,7 +547,7 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 			want.PowerMode, want.PowerStyle = powerMode, powerStyle
 		}
 		switch {
-		case inputsSame && len(d.Inputs) > 0:
+		case inputsSame && len(d.Inputs) > 0, catalogInputs:
 		case len(d.Inputs) > 0:
 			want.InputMode = record.InputsDirect
 		case d.Inputs != nil:

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed: a soundbar's inputs from the Sofabaton app's catalog (TCL
+  Sound's) were still left out of the device editor, and saving the
+  device would have rewritten them: the app keeps them in an input mode
+  of their own, which Baton now keeps. They can be reordered or removed;
+  commands cannot be added among them.
+- Fixed: an activity whose sequences have waits of 0 seconds (the
+  Sofabaton app writes them) could not be saved from its Text tab.
+
 ## 0.4.0
 
 - **Undo**: every change Baton saves (edits, new and deleted devices and

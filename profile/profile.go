@@ -544,7 +544,10 @@ func FromHub(dev *record.Entity, st *State) (*Device, error) {
 	if t, err := dev.DeviceTail(); err == nil && t.InputMode == record.InputsNoSwitch {
 		d.Inputs = InputList{}
 	}
-	if in := st.Inputs; in != nil && in.Mode == record.InputsDirect {
+	// Inputs in another mode than direct are the app's, from its catalog
+	// (mode 2 on our user's soundbar, its entries with no command): they
+	// are listed by label too.
+	if in := st.Inputs; in != nil && (in.Mode == record.InputsDirect || in.Mode != record.InputsNone && len(in.Entries) > 0) {
 		for _, e := range in.Entries {
 			if n, ok := name(record.Press{Device: dev.ID, Command: e.Command}); ok {
 				d.Inputs = append(d.Inputs, n)
