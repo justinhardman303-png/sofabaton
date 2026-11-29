@@ -716,14 +716,14 @@ func TestAllowOnly(t *testing.T) {
 
 func TestHAOptions(t *testing.T) {
 	f := t.TempDir() + "/options.json"
-	if err := os.WriteFile(f, []byte(`{"hub": " 192.168.1.5 ", "lan_access": false, "idle_seconds": 0}`), 0o600); err != nil {
+	if err := os.WriteFile(f, []byte(`{"hub": " 192.168.1.5 ", "lan_access": false, "idle_seconds": 0, "media_player": "media_player.theater"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	hub, idle, allow := "", 30*time.Second, ""
-	if err := readHAOptions(f, &hub, &idle, &allow); err != nil {
+	hub, idle, allow, player := "", 30*time.Second, "", ""
+	if err := readHAOptions(f, &hub, &idle, &allow, &player); err != nil {
 		t.Fatal(err)
 	}
-	if hub != "192.168.1.5" || idle != 0 || allow != haNetworks {
+	if hub != "192.168.1.5" || idle != 0 || allow != haNetworks || player != "media_player.theater" {
 		t.Fatalf("hub %q idle %v allow %q", hub, idle, allow)
 	}
 }

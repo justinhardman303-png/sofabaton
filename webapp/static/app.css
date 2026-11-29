@@ -198,3 +198,12 @@ ul.changes li { margin: 3px 0; }
 
 .row { transition: background-color .5s; }
 .row.moved { background: color-mix(in srgb, var(--accent) 18%, var(--card)); transition: none; }
+/* the Now card, and an activity that is on */
+.card.on { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.onbadge { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; vertical-align: 2px; }
+.card.now { margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px; }
+.now-act, .now-play { display: flex; align-items: center; gap: 12px; }
+.now-act .grow, .now-play .grow { flex: 1; min-width: 0; }
+.card.now .name { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.card.now .sub { color: var(--muted); font-size: 13px; }
+.now-play .art { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; flex: none; background: var(--bg); }

@@ -359,20 +359,75 @@ async function viewActivities() {
         h('a', { class: 'btn primary', href: '#/new/activity' }, 'Create an activity'))));
       return;
     }
+    const nowBox = h('div');
     const cards = h('div', { class: 'cards' });
+    const cardOf = new Map();
     for (const a of ov.activities) {
-      cards.append(h('div', { class: 'card' },
+      const card = h('div', { class: 'card' },
         h('a', { class: 'top', href: `#/remote/${a.id}` },
           iconFor(a.icon, '▶︎'),
-          h('div', { class: 'grow' }, h('div', { class: 'name' }, a.name, a.on ? h('span', { class: 'dot', title: 'On' }) : null),
+          h('div', { class: 'grow' }, h('div', { class: 'name' }, a.name.trim(), h('span', { class: 'onbadge', hidden: true }, 'On')),
             h('div', { class: 'sub' }, 'Open remote')),
           h('span', { class: 'chev' }, '›')),
         h('div', { class: 'btns full' },
-          h('button', { class: 'btn primary', onclick: () => runMacro(a.id, 198, `Starting ${a.name}`) }, 'Start'),
-          h('button', { class: 'btn', onclick: () => runMacro(a.id, 199, `Stopping ${a.name}`) }, 'Stop'))));
+          h('button', { class: 'btn primary', onclick: () => setActivity(a, true) }, 'Start'),
+          h('button', { class: 'btn', onclick: () => setActivity(a, false) }, 'Stop')));
+      cardOf.set(a.id, card);
+      cards.append(card);
     }
-    v.append(cards, h('p', { class: 'hint' }, 'Start and Stop run the activity\'s start and stop sequences on the hub.'));
+    const hint = h('p', { class: 'hint' }, '');
+    v.append(nowBox, cards, hint);
+    showNow(nowBox, ov, cardOf, hint);
   } catch (e) { errorView(v, e, viewActivities); }
+}
+
+// setActivity starts or stops an activity: as the remote does when Baton
+// has the hub's MQTT broker, else by running its sequence.
+async function setActivity(a, on) {
+  const name = a.name.trim();
+  try {
+    const res = await busy(`${on ? 'Starting' : 'Stopping'} ${name}…`, () => api('POST', `activities/${a.id}/state`, { on }, { timeout: 90000 }));
+    toast(`${on ? 'Started' : 'Stopped'} ${name}`);
+    if (location.hash === '#/activities' || location.hash === '') setTimeout(() => { if (location.hash === '#/activities' || location.hash === '') route(); }, res.via === 'mqtt' ? 2500 : 300);
+  } catch (e) { showError(e); }
+}
+
+// showNow fills the Now card: the activity on, and what its media player
+// plays; and marks the activity's card.
+async function showNow(box, ov, cardOf, hint) {
+  let now;
+  try { now = await api('GET', 'now', undefined, { background: true, timeout: 20000 }); } catch { return; }
+  hint.textContent = now.mqtt
+    ? 'Start and Stop work as on the remote: the hub runs the activity and knows it is on.'
+    : 'Start and Stop run the activity\'s start and stop sequences on the hub.';
+  for (const [id, card] of cardOf) {
+    const on = now.activities.includes(id);
+    card.classList.toggle('on', on);
+    card.querySelector('.onbadge').hidden = !on;
+  }
+  const act = ov.activities.find((a) => now.activities.includes(a.id));
+  let play = null;
+  try { play = await api('GET', 'now/playing', undefined, { background: true, timeout: 10000 }); } catch { /* none */ }
+  if (!act && !(play && play.configured && /playing|paused/.test(play.state))) { box.replaceChildren(); return; }
+  const kids = [];
+  if (act) {
+    kids.push(h('div', { class: 'now-act' },
+      h('div', { class: 'grow' }, h('div', { class: 'sub' }, 'On now'), h('div', { class: 'name' }, act.name.trim())),
+      h('button', { class: 'btn small', onclick: () => setActivity(act, false) }, 'Stop'),
+      h('a', { class: 'btn small primary', href: `#/remote/${act.id}` }, 'Remote')));
+  }
+  if (play && play.configured && /playing|paused/.test(play.state)) {
+    const fmt = (s) => { s = Math.round(s); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
+    const line2 = [play.series, play.artist, play.app].filter(Boolean).join(' · ');
+    kids.push(h('div', { class: 'now-play' },
+      play.artwork ? h('img', { class: 'art', src: `api/now/artwork?t=${Date.now()}`, alt: '' }) : null,
+      h('div', { class: 'grow' },
+        h('div', { class: 'sub' }, `${play.player} · ${play.state === 'paused' ? 'Paused' : 'Playing'}`),
+        h('div', { class: 'name' }, play.title || play.app || 'Something'),
+        line2 ? h('div', { class: 'sub' }, line2) : null,
+        play.duration ? h('div', { class: 'sub' }, `${fmt(play.position || 0)} of ${fmt(play.duration)}`) : null)));
+  }
+  box.replaceChildren(h('div', { class: 'card now' }, ...kids));
 }
 
 async function runMacro(entity, macro, msg) {
@@ -493,8 +548,8 @@ async function viewRemote(id) {
   // Power: an activity starts and stops; a device runs its power keys.
   if (r.activity) {
     box.append(h('div', { class: 'power' },
-      h('button', { class: 'btn primary', onclick: () => runMacro(id, 198, `Starting ${r.name}`) }, 'Start'),
-      h('button', { class: 'btn', onclick: () => runMacro(id, 199, `Stopping ${r.name}`) }, 'Stop')));
+      h('button', { class: 'btn primary', onclick: () => setActivity(r, true) }, 'Start'),
+      h('button', { class: 'btn', onclick: () => setActivity(r, false) }, 'Stop')));
   } else {
     const pw = [['Power On', 'On'], ['Power', 'Power'], ['Power Off', 'Off']].filter(([b]) => keys.has(b));
     if (pw.length) box.append(h('div', { class: 'pad' }, pw.map(([b, l]) => key(b, l))));

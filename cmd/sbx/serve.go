@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/brunoga/sofabaton/hub"
+	"github.com/brunoga/sofabaton/internal/mqttc"
 	"github.com/brunoga/sofabaton/webapp"
 )
 
@@ -32,12 +33,14 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	config := fs.String("config", "", "file to save the chosen hub in (default in the user's config directory)")
 	verbose := fs.Bool("v", false, "log failed requests")
 	allow := fs.String("allow", "", "serve only clients from these networks (comma-separated, e.g. 172.30.32.0/23); default: everyone")
+	mqttURL := fs.String("mqtt", "", "the MQTT broker the hub uses, as mqtt://user:password@host:port: activities then start and stop as from the remote (on Home Assistant, its Mosquitto app's is used)")
 	haOptions := fs.String("ha-options", "", "read hub, lan_access and idle_seconds from this JSON file (the Home Assistant app's options)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	var player string
 	if *haOptions != "" {
-		if err := readHAOptions(*haOptions, hubFlag, idle, allow); err != nil {
+		if err := readHAOptions(*haOptions, hubFlag, idle, allow, &player); err != nil {
 			return err
 		}
 	}
@@ -52,6 +55,19 @@ func serve(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if dir, err := os.UserConfigDir(); err == nil {
 			opts.Config = filepath.Join(dir, "sbx", "serve.json")
 		}
+	}
+	switch {
+	case *mqttURL != "":
+		b, err := mqttc.ParseURL(*mqttURL)
+		if err != nil {
+			return fmt.Errorf("-mqtt: %w", err)
+		}
+		opts.MQTT = func(context.Context) (mqttc.Broker, error) { return b, nil }
+	case *haOptions != "" && os.Getenv("SUPERVISOR_TOKEN") != "":
+		opts.MQTT = webapp.SupervisorMQTT(os.Getenv("SUPERVISOR_TOKEN"))
+	}
+	if player != "" && os.Getenv("SUPERVISOR_TOKEN") != "" {
+		opts.Media = &webapp.HomeAssistant{Token: os.Getenv("SUPERVISOR_TOKEN"), Player: player}
 	}
 	if *hubFlag != "" {
 		addr, err := netip.ParseAddr(*hubFlag)
@@ -116,7 +132,7 @@ const haNetworks = "172.30.32.0/23,127.0.0.1/32"
 
 // readHAOptions applies the Home Assistant app's options: the hub, the
 // idle time, and, without lan_access, serving only Home Assistant.
-func readHAOptions(file string, hubAddr *string, idle *time.Duration, allow *string) error {
+func readHAOptions(file string, hubAddr *string, idle *time.Duration, allow, player *string) error {
 	data, err := os.ReadFile(file) //nolint:gosec // G304: the file -ha-options names
 	if err != nil {
 		return err
@@ -125,6 +141,7 @@ func readHAOptions(file string, hubAddr *string, idle *time.Duration, allow *str
 		Hub         string `json:"hub"`
 		LANAccess   bool   `json:"lan_access"`
 		IdleSeconds *int   `json:"idle_seconds"`
+		MediaPlayer string `json:"media_player"`
 	}
 	if err := json.Unmarshal(data, &o); err != nil {
 		return fmt.Errorf("%s: %w", file, err)
@@ -138,6 +155,7 @@ func readHAOptions(file string, hubAddr *string, idle *time.Duration, allow *str
 	if !o.LANAccess && *allow == "" {
 		*allow = haNetworks
 	}
+	*player = strings.TrimSpace(o.MediaPlayer)
 	return nil
 }
 

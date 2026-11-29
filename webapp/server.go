@@ -11,6 +11,7 @@ package webapp
 import (
 	"context"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/brunoga/sofabaton/hub"
+	"github.com/brunoga/sofabaton/internal/mqttc"
 	"github.com/brunoga/sofabaton/transport"
 )
 
@@ -62,6 +64,12 @@ type Options struct {
 	Backups string
 	// NoNightly turns the nightly backup off.
 	NoNightly bool
+	// MQTT, if not nil, gives the MQTT broker the hub uses: Baton then
+	// starts and stops activities through it, as the remote does.
+	MQTT func(ctx context.Context) (mqttc.Broker, error)
+	// Media, if not nil, says what the activities' media player plays,
+	// for the app's Now view.
+	Media *HomeAssistant
 }
 
 // Server serves the app and its API.
@@ -85,6 +93,8 @@ type Server struct {
 	// info is the identity of the hub last connected to, for the status
 	// while a long change holds the connection.
 	info *hubInfo
+	// mac is the hub's MAC, as its MQTT topics spell it.
+	mac string
 	// warming and warmed: a warm-up of the cache running, and when the
 	// last ended (see warm).
 	warming bool
@@ -212,6 +222,7 @@ func (s *Server) remember(c *hub.Client) {
 	s.mu.Lock()
 	changed := s.name != hi.Name
 	s.name, s.info = hi.Name, info
+	s.mac = strings.ToUpper(hex.EncodeToString(hi.ID[:6]))
 	addr := s.addr
 	s.mu.Unlock()
 	if changed || s.loadConfig().Hub != addr.String() {
@@ -305,6 +316,10 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/activities/{id}/apply", s.api(s.activityApply))
 	m.HandleFunc("POST /api/activities", s.api(s.activityCreate))
 	m.HandleFunc("DELETE /api/activities/{id}", s.api(s.activityDelete))
+	m.HandleFunc("POST /api/activities/{id}/state", s.api(s.activityState))
+	m.HandleFunc("GET /api/now", s.api(s.nowOn))
+	m.HandleFunc("GET /api/now/playing", s.api(s.nowPlaying))
+	m.HandleFunc("GET /api/now/artwork", s.artwork)
 
 	m.HandleFunc("POST /api/order", s.api(s.order))
 	m.HandleFunc("GET /api/backup", s.backup)

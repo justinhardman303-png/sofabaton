@@ -17,11 +17,19 @@ ingress_port: 8767
 ingress_stream: true
 panel_icon: mdi:remote-tv
 panel_title: Sofabaton
+# Activities start over the hub's MQTT broker (the Mosquitto app's), as
+# from the remote; the Now view reads the media player from Home
+# Assistant.
+services:
+  - mqtt:want
+homeassistant_api: true
 options:
   hub: ""
   lan_access: false
   idle_seconds: 120
+  media_player: ""
 schema:
   hub: str?
   lan_access: bool
   idle_seconds: int(0,3600)
+  media_player: str?
