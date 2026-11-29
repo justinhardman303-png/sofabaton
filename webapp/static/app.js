@@ -1087,8 +1087,7 @@ async function editDevice(id, preset) {
   const keys = (vv, d) => keyGrid(vv, d.Buttons, cmdOptions(d));
 
   const inputOptions = (d) => [
-    ...(st.own.length ? [{ group: 'Inputs from the Sofabaton app', options: st.own.map((x) => ({ value: x, label: x })) }] : []),
-    ...cmdOptions(d).slice(1, 2)];
+    ...(st.own.length ? [{ group: 'Inputs from the Sofabaton app', options: st.own.map((x) => ({ value: x, label: x })) }] : cmdOptions(d).slice(1, 2))];
 
   const power = (vv, d) => {
     const opts = cmdOptions(d, '— None —').slice(0, 2);
@@ -1111,9 +1110,9 @@ async function editDevice(id, preset) {
         h('span', { class: 'n' }, i + 1),
         h('div', { class: 'fields' }, selectEl(inputOptions(d), x, (y) => { inputs[i] = y; })),
         ...rowTools(inputs, i, redraw)))) : null,
-      inputs && inputs.length ? h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: () => { inputs.push(d.Commands[0] ? d.Commands[0].Name : ''); redraw(); } }, '+ Add input')) : null,
+      inputs && inputs.length ? h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: () => { inputs.push(st.own.length ? (st.own.find((x) => !inputs.includes(x)) || st.own[0]) : (d.Commands[0] ? d.Commands[0].Name : '')); redraw(); } }, '+ Add input')) : null,
       h('p', { class: 'hint' }, st.own.length
-        ? 'The inputs the Sofabaton app set up keep their own codes; you can also pick a command for an input. Activities switch the device to one of them.'
+        ? 'The Sofabaton app set these inputs up from its catalog, with codes of their own: they can be reordered or removed, and one removed can be added back. Activities switch the device to one of them.'
         : 'The commands that pick each input. Activities switch the device to one of them.')));
   };
 

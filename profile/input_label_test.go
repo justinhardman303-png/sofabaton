@@ -159,3 +159,64 @@ func TestDeviceInputsWithoutCommand(t *testing.T) {
 		t.Fatal("an input the hub lacks was planned")
 	}
 }
+
+// The inputs of a soundbar from the app's catalog as our user's X2 holds
+// them: mode 2, entries with no command and no code. They are listed,
+// apply back with no change, keep their mode when reordered, and
+// commands are not mixed in among them.
+func TestCatalogInputs(t *testing.T) {
+	bar, _ := record.NewEntity(wire.X2)
+	bar.ID, bar.Name, bar.Class = 8, "TCL Sound", record.ClassIR
+	vol, _ := record.ParseCommand(wire.X2, make([]byte, 70))
+	vol.Device, vol.ID, vol.Label = 8, 1, "Volume Up"
+	in, _ := record.NewInputs(wire.X2, 8, 2)
+	in.Entries = []record.InputEntry{{Ordinal: 1, Label: "HDMI IN"}, {Ordinal: 2, Label: "HDMI eARC"}, {Ordinal: 3, Label: "Optical "}}
+	m := &hubsim.Model{
+		Info:     &record.HubInfo{Marker: 0x64, Model: 0x03, Firmware: 8, Name: "X2 HUB"},
+		Devices:  []*record.Entity{bar},
+		Commands: map[byte][]*record.Command{8: {vol}},
+		Data:     map[byte]map[byte][]byte{8: {1: make([]byte, 4)}},
+		Inputs:   map[byte]*record.Inputs{8: in},
+	}
+	ctx := context.Background()
+	c, err := hub.Open(ctx, hubsim.Pipe(hubsim.FromModel(m)), hub.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	st, err := profile.Read(ctx, c, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := profile.FromHub(bar, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(d.Inputs, ","); got != "HDMI IN,HDMI eARC,Optical" {
+		t.Fatalf("inputs %q", got)
+	}
+	if changes, _, err := profile.Plan(d, st, false); err != nil || len(changes) != 0 {
+		t.Fatalf("exported, plans %v, %v", changes, err)
+	}
+	d.Inputs = profile.InputList{"HDMI eARC", "HDMI IN"}
+	changes, _, err := profile.Plan(d, st, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page *record.Inputs
+	for _, ch := range changes {
+		if ch.Kind == profile.Inputs {
+			page = ch.Page
+		}
+		if ch.Kind == profile.Record {
+			t.Fatalf("the device's record rewritten: %v", ch)
+		}
+	}
+	if page == nil || page.Mode != 2 || len(page.Entries) != 2 || page.Entries[0].Label != "HDMI eARC" || page.Entries[0].Ordinal != 1 {
+		t.Fatalf("page %+v", page)
+	}
+	d.Inputs = profile.InputList{"HDMI IN", "Volume Up"}
+	if _, _, err := profile.Plan(d, st, false); err == nil {
+		t.Fatal("a command mixed among the catalog's inputs")
+	}
+}
