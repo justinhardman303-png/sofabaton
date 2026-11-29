@@ -888,3 +888,21 @@ func CreateActivity(ctx context.Context, c *hub.Client, a *Activity, done func(s
 
 // newActivityColor is the color new activities get (palette 1-12).
 const newActivityColor = 1
+
+// ResolveSteps turns steps of activity a into the hub's, as its start and
+// stop sequences hold them (input steps to the input a gives each
+// device): to run some of them now.
+func ResolveSteps(a *Activity, st *ActivityState, steps []Step) ([]record.Step, error) {
+	r := resolver{st: st}
+	inputs := map[byte]byte{}
+	for _, m := range a.Devices {
+		id, err := r.device(m.Device)
+		if err != nil {
+			return nil, err
+		}
+		if inputs[id], err = r.ordinal(id, m.Input); err != nil {
+			return nil, err
+		}
+	}
+	return r.steps(steps, inputs)
+}

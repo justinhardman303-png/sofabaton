@@ -1005,6 +1005,40 @@ func (s *Server) planActivity(r *http.Request, apply bool) (any, error) {
 	return res, err
 }
 
+// runSteps runs steps of an activity being edited, before it is saved:
+// a step of its start sequence, to try it. A wait is run as itself.
+func (s *Server) runSteps(r *http.Request) (any, error) {
+	aid, err := id(r)
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		profileReq
+		Steps []profile.Step `json:"steps"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	a, err := req.activity()
+	if err != nil {
+		return nil, err
+	}
+	if len(req.Steps) == 0 {
+		return nil, bad("say which steps to run")
+	}
+	return nil, s.write(r, func(ctx context.Context, c *hub.Client) error {
+		st, err := profile.ReadActivityFor(ctx, c, aid, a)
+		if err != nil {
+			return err
+		}
+		steps, err := profile.ResolveSteps(a, st, req.Steps)
+		if err != nil {
+			return bad("%v", err)
+		}
+		return c.Run(ctx, aid, steps)
+	})
+}
+
 func (s *Server) activityPlan(r *http.Request) (any, error)  { return s.planActivity(r, false) }
 func (s *Server) activityApply(r *http.Request) (any, error) { return s.planActivity(r, true) }
 

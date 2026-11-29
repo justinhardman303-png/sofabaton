@@ -317,6 +317,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/activities", s.api(s.activityCreate))
 	m.HandleFunc("DELETE /api/activities/{id}", s.api(s.activityDelete))
 	m.HandleFunc("POST /api/activities/{id}/state", s.api(s.activityState))
+	m.HandleFunc("POST /api/activities/{id}/run", s.api(s.runSteps))
 	m.HandleFunc("GET /api/now", s.api(s.nowOn))
 	m.HandleFunc("GET /api/now/playing", s.api(s.nowPlaying))
 	m.HandleFunc("GET /api/now/artwork", s.artwork)

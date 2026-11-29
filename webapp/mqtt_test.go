@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/brunoga/sofabaton/internal/mqttc"
 )
@@ -40,10 +41,13 @@ func TestActivityOverMQTT(t *testing.T) {
 		t.Fatalf("start %d %v", c, res)
 	}
 	var sent mqttc.Message
-	for _, m := range f.Published() {
-		if strings.HasSuffix(m.Topic, "/activity_control_down") {
-			sent = m
+	for try := 0; try < 50 && sent.Topic == ""; try++ {
+		for _, m := range f.Published() {
+			if strings.HasSuffix(m.Topic, "/activity_control_down") {
+				sent = m
+			}
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	var p struct {
 		Data struct {

@@ -477,7 +477,8 @@ async function viewOrder(which) {
       h('div', { class: 'list' }, items.map((it, i) => h('div', { class: 'row' },
         h('div', { class: 'grow name' }, it.name),
         h('button', { class: 'iconbtn', disabled: i === 0, onclick: (e) => { anchorRow(e.currentTarget, -1); items.splice(i - 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move up' }, '▲'),
-        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: (e) => { anchorRow(e.currentTarget, 1); items.splice(i + 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move down' }, '▼')))),
+        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: (e) => { anchorRow(e.currentTarget, 1); items.splice(i + 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move down' }, '▼'),
+        dragHandle(items, i, () => keepScroll(draw))))),
       h('div', { class: 'btns full' }, h('button', { class: 'btn primary', onclick: save }, 'Save order')));
   };
   const save = async () => {
@@ -665,10 +666,63 @@ function moveIn(list, i, d) {
   list.splice(j, 0, list.splice(i, 1)[0]);
 }
 
+// dragHandle lets a row of a list be dragged to another place: by touch,
+// pen or mouse, the other rows making room as it goes.
+function dragHandle(list, i, redraw) {
+  const hnd = h('span', { class: 'drag', title: 'Drag to move', 'aria-hidden': 'true' }, '⠿');
+  hnd.addEventListener('pointerdown', (e) => {
+    const row = hnd.closest('.row');
+    const rows = [...row.parentElement.children].filter((x) => x.classList.contains('row'));
+    if (rows.length < 2 || list.length !== rows.length) return;
+    e.preventDefault();
+    hnd.setPointerCapture(e.pointerId);
+    const from = rows.indexOf(row);
+    const rects = rows.map((r) => r.getBoundingClientRect());
+    const step = from + 1 < rects.length ? rects[from + 1].top - rects[from].top : rects[from].top - rects[from - 1].top;
+    const y0 = e.clientY;
+    let to = from;
+    row.classList.add('dragging');
+    rows.forEach((r) => { if (r !== row) r.classList.add('shifting'); });
+    const move = (ev) => {
+      const dy = ev.clientY - y0;
+      row.style.transform = `translateY(${dy}px)`;
+      const mid = rects[from].top + rects[from].height / 2 + dy;
+      to = from;
+      rects.forEach((rc, k) => {
+        const c = rc.top + rc.height / 2;
+        if (k < from && mid < c) to = Math.min(to, k);
+        if (k > from && mid > c) to = Math.max(to, k);
+      });
+      rows.forEach((r, k) => {
+        if (r === row) return;
+        let off = 0;
+        if (from < to && k > from && k <= to) off = -step;
+        if (from > to && k < from && k >= to) off = step;
+        r.style.transform = off ? `translateY(${off}px)` : '';
+      });
+    };
+    const end = () => {
+      hnd.removeEventListener('pointermove', move);
+      rows.forEach((r) => { r.style.transform = ''; r.classList.remove('shifting', 'dragging'); });
+      if (to !== from) {
+        const [x] = list.splice(from, 1);
+        list.splice(to, 0, x);
+        redraw();
+      }
+    };
+    hnd.addEventListener('pointermove', move);
+    hnd.addEventListener('pointerup', end, { once: true });
+    hnd.addEventListener('pointercancel', end, { once: true });
+  });
+  return hnd;
+}
+
 function rowTools(list, i, redraw, onDelete) {
   return [
-    h('button', { class: 'iconbtn', disabled: i === 0, 'aria-label': 'Move up', onclick: (e) => { anchorRow(e.currentTarget, -1); moveIn(list, i, -1); redraw(); } }, '▲'),
-    h('button', { class: 'iconbtn', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: (e) => { anchorRow(e.currentTarget, 1); moveIn(list, i, 1); redraw(); } }, '▼'),
+    // ▲ and ▼ stay for screen readers and keyboards; touch drags.
+    h('button', { class: 'iconbtn sr', disabled: i === 0, 'aria-label': 'Move up', onclick: (e) => { anchorRow(e.currentTarget, -1); moveIn(list, i, -1); redraw(); } }, '▲'),
+    h('button', { class: 'iconbtn sr', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: (e) => { anchorRow(e.currentTarget, 1); moveIn(list, i, 1); redraw(); } }, '▼'),
+    dragHandle(list, i, redraw),
     h('button', { class: 'iconbtn del', 'aria-label': 'Delete', onclick: () => { if (onDelete) onDelete(); else list.splice(i, 1); redraw(); } }, '✕'),
   ];
 }
@@ -1240,7 +1294,7 @@ async function editActivity(id, preset) {
       },
     }, l))));
     ({
-      devices, keys: (x) => keyGrid(x, a.Buttons, targetOptions()),
+      devices, keys: (x) => { keyGrid(x, a.Buttons, targetOptions()); x.append(h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: copyKeys }, 'Copy keys from…'))); },
       start: (x) => sequence(x, a.PowerOn, 'Start sequence', 'Runs when the activity starts, in order.'),
       stop: (x) => sequence(x, a.PowerOff, 'Stop sequence', 'Runs when the activity stops, or another one starts.'),
       macros, basics, yaml: (x) => yamlEditor(x, st, async (text) => { if (await useYAML(text)) toast('Profile updated: review the other tabs, then Save.'); }),
@@ -1336,17 +1390,115 @@ async function editActivity(id, preset) {
             if (!m || !m.Input) fields.push(h('span', { class: 'sub', style: 'color:var(--danger);font-size:13px;align-self:center' }, 'Pick its input in Devices'));
           }
         }
-        return h('div', { class: 'row' }, h('span', { class: 'n' }, i + 1), h('div', { class: 'fields' }, fields), ...rowTools(steps, i, redraw));
+        const tryIt = isNew || s.Kind === STEP.wait ? null : h('button', { class: 'iconbtn try', 'aria-label': 'Try this step', title: 'Try this step now', onclick: () => trySteps([s]) }, '▷');
+        return h('div', { class: 'row' }, h('span', { class: 'n' }, i + 1), h('div', { class: 'fields' }, fields), tryIt, ...rowTools(steps, i, redraw));
       })));
     }
     const add = (step) => { steps.push(step); redraw(); };
     const first = devNames()[0] || '';
+    vv.append(h('div', { class: 'btns' },
+      isNew || !steps.length ? null : h('button', { class: 'btn small', onclick: () => trySteps(steps) }, '▷ Run all steps'),
+      h('button', { class: 'btn small', onclick: () => copySteps(steps) }, 'Copy steps from…')));
     vv.append(h('div', { class: 'btns' },
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.on, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Power on'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.off, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Power off'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.command, Device: first, Command: cmdNames(first)[0] || '', Seconds: 0, Hold: 0 }) }, '+ Command'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.input, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Input'),
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.wait, Device: '', Command: '', Seconds: 1, Hold: 0 }) }, '+ Wait')));
+  };
+
+  // trySteps runs steps now, as they are in the editor, before saving.
+  const trySteps = async (steps) => {
+    const what = steps.length === 1 ? 'Sending the step…' : `Running ${steps.length} steps…`;
+    try {
+      await busy(what, () => api('POST', `activities/${id}/run`, { profile: st.a, steps }, { timeout: 120000 }));
+      toast(steps.length === 1 ? 'Sent' : 'Ran the steps');
+    } catch (e) { showError(e); }
+  };
+
+  // others are the other activities, to copy from.
+  const otherActivities = async () => (await loadOverview()).activities.filter((x) => x.id !== id);
+
+  // ensureMembers adds the devices steps or keys of another activity use
+  // that this one lacks.
+  const ensureMembers = async (names) => {
+    const missing = [...new Set(names.filter((n) => n && !devNames().some((x) => eqi(x, n))))];
+    if (!missing.length) return [];
+    await namesFor(infos, missing);
+    for (const n of missing) st.a.Devices.push({ Device: n, Input: '' });
+    return missing;
+  };
+
+  // pickFrom asks which activity to copy from, and reads it.
+  const pickFrom = async (title) => {
+    const acts = await otherActivities();
+    if (!acts.length) { toast('There is no other activity to copy from'); return null; }
+    const sel = selectEl(acts.map((x) => ({ value: String(x.id), label: x.name.trim() })), String(acts[0].id), () => {});
+    const ok = await dialog(title, h('label', { class: 'field' }, h('span', {}, 'From'), sel), [{ label: 'Cancel', value: false }, { label: 'Next', value: true, cls: 'primary' }]);
+    if (!ok) return null;
+    try {
+      const p = await busy('Reading the activity…', () => api('GET', `activities/${sel.value}/profile`, undefined, { timeout: 120000 }));
+      for (const [n, x] of Object.entries(p.devices || {})) if (!infos[n]) infos[n] = { commands: x.commands.map((label) => ({ label })), inputs: x.inputs };
+      return p.profile;
+    } catch (e) { showError(e); return null; }
+  };
+
+  // checklist asks which of items to take.
+  const checklist = async (title, intro, items) => {
+    const boxes = items.map((it) => h('input', { type: 'checkbox', checked: true }));
+    const ok = await dialog(title, h('div', {}, h('p', {}, intro),
+      h('div', { class: 'list checks' }, items.map((it, k) => h('label', { class: 'row' }, boxes[k], h('div', { class: 'grow' }, it.label))))),
+    [{ label: 'Cancel', value: false }, { label: 'Copy', value: true, cls: 'primary' }]);
+    return ok ? items.filter((_, k) => boxes[k].checked) : null;
+  };
+
+  const stepLabel = (s) => (s.Kind === STEP.wait ? `Wait ${s.Seconds} s`
+    : s.Kind === STEP.on ? `Power on ${s.Device}` : s.Kind === STEP.off ? `Power off ${s.Device}`
+      : s.Kind === STEP.input ? `Switch ${s.Device}'s input` : `${s.Device}: ${s.Command}`);
+
+  const copySteps = async (steps) => {
+    const from = await pickFrom('Copy steps');
+    if (!from) return;
+    const groups = [['Start', from.PowerOn || []], ['Stop', from.PowerOff || []], ...(from.Macros || []).map((m) => [m.Name, m.Steps || []])];
+    const items = [];
+    for (const [g, list] of groups) for (const s of list) items.push({ label: `${g}: ${stepLabel(s)}`, step: s });
+    if (!items.length) { toast(`${from.Name.trim()} has no steps`); return; }
+    const picked = await checklist('Copy steps', `Pick the steps of ${from.Name.trim()} to add at the end:`, items);
+    if (!picked || !picked.length) return;
+    const added = await ensureMembers(picked.map((x) => x.step.Device));
+    for (const x of picked) {
+      steps.push(clone(x.step));
+      if (x.step.Kind === STEP.input) {
+        const theirs = (from.Devices || []).find((m) => eqi(m.Device, x.step.Device));
+        const mine = st.a.Devices.find((m) => eqi(m.Device, x.step.Device));
+        if (theirs && mine && !mine.Input) mine.Input = theirs.Input;
+      }
+    }
+    toast(`Copied ${picked.length} step${picked.length > 1 ? 's' : ''}${added.length ? `, and added ${added.join(', ')} to the devices` : ''}`);
+    draw();
+  };
+
+  const copyKeys = async () => {
+    const from = await pickFrom('Copy keys');
+    if (!from) return;
+    const theirMacros = new Set((from.Macros || []).map((m) => m.Name.toLowerCase()));
+    const items = Object.entries(from.Buttons || {}).map(([b, k]) => ({ label: `${b}: ${k.Short}${k.Long ? ` (hold: ${k.Long})` : ''}`, b, k }));
+    if (!items.length) { toast(`${from.Name.trim()} has no keys`); return; }
+    const picked = await checklist('Copy keys', `Pick the keys of ${from.Name.trim()} to copy; they replace this activity's keys of the same name. Keys that run its macros copy the macros too.`, items);
+    if (!picked || !picked.length) return;
+    const devOf = (t) => (t && t.includes(': ') ? t.split(': ')[0] : '');
+    const macroNames = new Set();
+    for (const x of picked) for (const t of [x.k.Short, x.k.Long]) if (t && theirMacros.has(t.toLowerCase())) macroNames.add(t.toLowerCase());
+    const macrosCopied = (from.Macros || []).filter((m) => macroNames.has(m.Name.toLowerCase()));
+    const added = await ensureMembers([...picked.flatMap((x) => [devOf(x.k.Short), devOf(x.k.Long)]), ...macrosCopied.flatMap((m) => m.Steps.map((s) => s.Device))]);
+    for (const m of macrosCopied) {
+      st.a.Macros = st.a.Macros || [];
+      const k = st.a.Macros.findIndex((x) => eqi(x.Name, m.Name));
+      if (k >= 0) st.a.Macros[k] = clone(m); else st.a.Macros.push(clone(m));
+    }
+    for (const x of picked) st.a.Buttons[x.b] = clone(x.k);
+    toast(`Copied ${picked.length} key${picked.length > 1 ? 's' : ''}${added.length ? `, and added ${added.join(', ')} to the devices` : ''}`);
+    draw();
   };
 
   const macros = (vv) => {
@@ -1398,6 +1550,17 @@ async function editActivity(id, preset) {
       h('div', { class: 'row' }, h('label', {}, 'Name'), h('input', { value: a.Name, autocapitalize: 'words', oninput: (e) => { a.Name = e.target.value; } })),
       ...lookRows(a)));
     if (!isNew) {
+      vv.append(...section('Duplicate', h('p', { class: 'hint', style: 'margin:0 4px 10px' }, 'A new activity with the same devices, sequences, keys, macros and favorites, to change from there (a daytime version, say).'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: async () => {
+          const n = await promptBox('Duplicate activity', 'Name of the copy', `${tidy(a.Name)} (copy)`, 'Next');
+          if (!n) return;
+          if ((await loadOverview()).activities.some((x) => eqi(x.name.trim(), n))) { toast(`An activity named ${n} exists already`, true); return; }
+          const p = clone(st.a); p.Name = n; p.ID = 0;
+          S.dirty = null;
+          history.replaceState(null, '', '#/new/activity');
+          lastHash = location.hash;
+          editActivity(0, { profile: p, yaml: '', devices: Object.fromEntries(Object.entries(infos).map(([k, x]) => [k, { commands: x.commands.map((c) => c.label), inputs: x.inputs }])) });
+        } }, 'Duplicate this activity…'))));
       vv.append(...section('Danger zone', h('div', { class: 'btns' },
         h('button', { class: 'btn danger', onclick: async () => {
           if (!(await confirmBox(`Delete ${original.Name}?`, 'The activity, its keys and its macros are deleted from the hub. Its devices stay.', 'Delete', true))) return;
@@ -1488,16 +1651,18 @@ async function viewBackup() {
   const keptBox = h('div', { class: 'list' }, h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'Loading…')));
   const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const kinds = { nightly: 'Nightly', 'before-restore': 'Before a restore', manual: 'Taken by hand' };
+  const keptMore = h('div', { hidden: true },
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: async () => {
+      try { await busy('Reading the whole hub… (a minute or two)', () => api('POST', 'backups', undefined, { timeout: 600000 })); toast('Backup kept'); loadKept(); } catch (e) { showError(e); }
+    } }, 'Back up now')),
+    h('p', { class: 'hint' }, 'Baton backs the hub up every night after 3 a.m., and before every restore, keeping the last 14 nightly ones.'));
   v.append(
     h('h2', {}, 'Recent changes'),
     changesBox,
     h('p', { class: 'hint' }, 'Every change Baton saves can be undone: you see what undoing it changes first. Undoing is a change too, so it can be undone in its turn.'),
     h('h2', {}, 'Kept backups'),
     keptBox,
-    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: async () => {
-      try { await busy('Reading the whole hub… (a minute or two)', () => api('POST', 'backups', undefined, { timeout: 600000 })); toast('Backup kept'); loadKept(); } catch (e) { showError(e); }
-    } }, 'Back up now')),
-    h('p', { class: 'hint' }, 'Baton backs the hub up every night after 3 a.m., and before every restore, keeping the last 14 nightly ones.'),
+    keptMore,
     h('h2', {}, 'Save a backup'),
     h('div', { class: 'card' },
       h('p', { style: 'margin-top:0' }, 'Downloads everything the hub holds (devices, commands with their codes, keys, activities and macros) as one file.'),
@@ -1522,6 +1687,7 @@ async function viewBackup() {
   async function loadKept() {
     try {
       const res = await api('GET', 'backups');
+      keptMore.hidden = !res.kept;
       if (!res.kept) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub', style: 'white-space:normal' }, 'This server keeps no backups (it has no folder for them).'))); return; }
       if (!res.files.length) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'None yet: the first is taken tonight.'))); return; }
       keptBox.replaceChildren(...res.files.map((f) => h('div', { class: 'row' },
