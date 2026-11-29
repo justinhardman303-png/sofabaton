@@ -219,3 +219,9 @@ ul.changes li { margin: 3px 0; }
 /* visually hidden, for screen readers and keyboards */
 .iconbtn.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); padding: 0; }
 .iconbtn.sr:focus-visible { position: static; width: 34px; height: 34px; clip: auto; }
+/* the IR code search */
+dialog.wide { width: min(560px, calc(100vw - 32px)); }
+.searchrow { display: flex; gap: 8px; align-items: center; }
+.searchrow input { flex: 1; min-width: 0; }
+.irresults { margin-top: 12px; max-height: 55vh; overflow: auto; }
+.irresults .list .row { width: 100%; text-align: left; }

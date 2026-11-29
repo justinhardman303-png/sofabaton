@@ -1000,6 +1000,31 @@ async function editDevice(id, preset) {
     }
   };
 
+  // findCodes adds commands of a code file found online to the device.
+  const findCodes = async (d) => {
+    const res = await irSearch(tidy(d.Brand || d.Name || ''));
+    if (!res) return;
+    const theirs = res.profile.Commands;
+    const boxes = theirs.map((c) => h('input', { type: 'checkbox', checked: false }));
+    const taken = (n) => d.Commands.some((x) => eqi(x.Name, n));
+    const ok = await dialog(`Add codes from ${res.profile.Name}`, h('div', {},
+      h('p', {}, 'Pick the commands to add. A name the device has already gets “(new)” after it, so you can compare them.'),
+      h('div', { class: 'list checks' }, theirs.map((c, k) => h('label', { class: 'row' }, boxes[k], h('div', { class: 'grow' }, c.Name, taken(c.Name) ? h('span', { class: 'sub', style: 'color:var(--muted)' }, '  (the device has one)') : null)))),
+      res.skipped.length ? h('p', { class: 'hint' }, `${res.skipped.length} of the file's codes cannot be sent by the hub and are left out.`) : null,
+      h('p', { class: 'hint' }, res.credit)),
+    [{ label: 'Cancel', value: false }, { label: 'Add', value: true, cls: 'primary' }]);
+    if (!ok) return;
+    let n = 0;
+    theirs.forEach((c, k) => {
+      if (!boxes[k].checked) return;
+      const cmd = clone(c);
+      if (taken(cmd.Name)) { let name = `${cmd.Name} (new)`; for (let j = 2; taken(name); j++) name = `${cmd.Name} (new ${j})`; cmd.Name = name; }
+      d.Commands.push(cmd); n++;
+    });
+    if (n) toast(`Added ${n} command${n > 1 ? 's' : ''}: save, then try them from the device's remote`);
+    draw();
+  };
+
   const commands = (vv, d) => {
     const redraw = () => draw();
     vv.append(h('div', { class: 'btns', style: 'margin-top:0' },
@@ -1007,7 +1032,8 @@ async function editDevice(id, preset) {
         const c = await commandDialog(d, emptyCommand(''), true);
         if (c) { d.Commands.push(c); redraw(); }
       } }, '+ Add command'),
-      !isNew ? h('button', { class: 'btn small', onclick: () => learn(d) }, 'Learn from a remote') : null));
+      !isNew ? h('button', { class: 'btn small', onclick: () => learn(d) }, 'Learn from a remote') : null,
+      d.MQTT || d.Roku || d.Sonos || d.Hue ? null : h('button', { class: 'btn small', onclick: () => findCodes(d) }, 'Find codes online…')));
     if (!d.Commands.length) { vv.append(h('div', { class: 'empty' }, 'No commands yet.')); return; }
     vv.append(h('p', { class: 'hint', style: 'margin:10px 4px' }, 'In the order the remote lists them. Tap a name to rename it; renaming keeps the keys and macros that use it.'));
     vv.append(h('div', { class: 'list steps' }, d.Commands.map((c, i) => h('div', { class: 'row cmdrow' },
@@ -1575,6 +1601,48 @@ async function editActivity(id, preset) {
   draw();
 }
 
+// ---------- IR code search ----------
+
+// irSearch asks for a maker or model, searches the online databases of IR
+// code files, and resolves with the file picked, read into a profile (or
+// null).
+function irSearch(query = '') {
+  return new Promise((resolve) => {
+    let picked = null;
+    const q = h('input', { value: query, placeholder: 'NexiGo PJ40, Sony receiver…', autocapitalize: 'off', enterkeyhint: 'search' });
+    const out = h('div', { class: 'irresults' }, h('p', { class: 'hint' }, 'Searches Flipper-IRDB and irdb, two free collections of remote controls\' codes.'));
+    const d = h('dialog', { class: 'wide' },
+      h('div', { class: 'dhead' }, 'Find codes online'),
+      h('div', { class: 'dbody' },
+        h('div', { class: 'searchrow' }, q, h('button', { class: 'btn primary small', type: 'button', onclick: () => run() }, 'Search')),
+        out),
+      h('div', { class: 'dfoot' }, h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancel')));
+    q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); run(); } });
+    d.addEventListener('close', () => { d.remove(); resolve(picked); });
+    document.body.append(d);
+    d.showModal();
+    setTimeout(() => q.focus(), 50);
+    const run = async () => {
+      const text = q.value.trim();
+      if (!text) return;
+      out.replaceChildren(h('p', { class: 'hint' }, 'Searching… (the first search reads the databases\' lists, a few seconds)'));
+      try {
+        const res = await api('GET', `ir/search?q=${encodeURIComponent(text)}`, undefined, { timeout: 60000 });
+        const notes = res.failed.length ? [h('p', { class: 'hint' }, `${res.failed.join(' and ')} could not be reached; these are from the others.`)] : [];
+        if (!res.results.length) { out.replaceChildren(...notes, h('p', { class: 'hint' }, 'Nothing found. Try only the maker, or another word of the model.')); return; }
+        out.replaceChildren(...notes, h('div', { class: 'list' }, res.results.map((e) => h('button', { class: 'row', type: 'button', onclick: async () => {
+          try {
+            picked = await busy('Reading the codes…', () => api('POST', 'ir/fetch', e, { timeout: 60000 }));
+            d.close();
+          } catch (err) { showError(err); }
+        } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, e.name), h('div', { class: 'sub' }, `${e.type} · ${e.source}${e.model && !e.name.includes(e.model) ? ' · ' + e.model : ''}`)), h('span', { class: 'chev' }, '›')))),
+        h('p', { class: 'hint' }, res.credits.join(' ')));
+      } catch (err) { out.replaceChildren(h('p', { class: 'hint', style: 'color:var(--danger)' }, err.message)); }
+    };
+    if (query) run();
+  });
+}
+
 // ---------- new device ----------
 
 async function newDevice() {
@@ -1601,6 +1669,16 @@ async function newDevice() {
         const d = emptyDevice(); d.Name = n;
         editDevice(0, { profile: d, yaml: '' });
       } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Blank IR device'), h('div', { class: 'sub' }, 'Add commands by code, or learn them after it is created')), h('span', { class: 'chev' }, '›')),
+      h('button', { class: 'row', onclick: async () => {
+        const res = await irSearch();
+        if (!res) return;
+        if (res.skipped.length) toast(`Left out ${res.skipped.length} codes the hub cannot send`);
+        const name = await promptBox('Name the device', 'Name', res.profile.Name, 'Next');
+        if (!name) return;
+        res.profile.Name = name;
+        editDevice(0, res);
+      } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Search codes online'),
+        h('div', { class: 'sub' }, 'Find the device by maker or model in Flipper-IRDB and irdb')), h('span', { class: 'chev' }, '›')),
       h('button', { class: 'row', onclick: () => file.click() }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'File of IR codes'),
         h('div', { class: 'sub' }, 'Flipper .ir, irdb .csv, SmartIR .json, LIRC, Girr, Pronto…')), h('span', { class: 'chev' }, '›')),
       h('button', { class: 'row', onclick: async () => {

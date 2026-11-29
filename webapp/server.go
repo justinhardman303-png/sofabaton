@@ -70,6 +70,8 @@ type Options struct {
 	// Media, if not nil, says what the activities' media player plays,
 	// for the app's Now view.
 	Media *HomeAssistant
+	// IR, if not nil, replaces the online IR code databases.
+	IR *IRSources
 }
 
 // Server serves the app and its API.
@@ -93,6 +95,8 @@ type Server struct {
 	// info is the identity of the hub last connected to, for the status
 	// while a long change holds the connection.
 	info *hubInfo
+	// ir keeps the IR code databases' lists.
+	ir irIndex
 	// mac is the hub's MAC, as its MQTT topics spell it.
 	mac string
 	// warming and warmed: a warm-up of the cache running, and when the
@@ -334,6 +338,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/templates/{name...}", s.api(s.template))
 	m.HandleFunc("POST /api/import-ir", s.api(s.importIR))
 	m.HandleFunc("POST /api/parse", s.api(s.parse))
+	m.HandleFunc("GET /api/ir/search", s.api(s.irSearch))
+	m.HandleFunc("POST /api/ir/fetch", s.api(s.irFetch))
 	s.mux = m
 }
 
