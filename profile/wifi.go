@@ -105,7 +105,8 @@ func (d *Device) kinds() int {
 }
 
 // validateWiFi checks a Roku's or Sonos's block and commands: theirs
-// only (or data kept as the hub holds it), and no inputs.
+// only (or data kept as the hub holds it), and no inputs (an MQTT
+// device may have them).
 func (d *Device) validateWiFi() []error {
 	var errs []error
 	if d.kinds() > 1 {
@@ -129,8 +130,10 @@ func (d *Device) validateWiFi() []error {
 			errs = append(errs, fmt.Errorf("profile: %q: a Sonos's commands are sonos requests, and only its", c.Name))
 		}
 	}
-	if (d.Roku != nil || d.Sonos != nil || d.MQTT) && len(d.Inputs) > 0 {
-		errs = append(errs, errors.New("profile: inputs: a Roku, Sonos or MQTT device cannot have inputs yet"))
+	// An MQTT device's inputs are commands, as the app makes them (our
+	// user's X2 holds an MQTT device with seven).
+	if (d.Roku != nil || d.Sonos != nil) && len(d.Inputs) > 0 {
+		errs = append(errs, errors.New("profile: inputs: a Roku or Sonos device cannot have inputs yet"))
 	}
 	return errs
 }

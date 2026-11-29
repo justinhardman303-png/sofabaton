@@ -479,12 +479,25 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 		}
 	}
 
+	// inputsSame is an inputs page the profile leaves as the hub has it:
+	// the device's record keeps its input mode then, as the app set it.
+	inputsSame := false
 	if d.Inputs != nil {
 		var entries []record.InputEntry
 		var names []string
 		for i, n := range d.Inputs {
+			if e, ok := ownInput(st, n); ok {
+				e.Ordinal = byte(i + 1)
+				entries = append(entries, e)
+				names = append(names, strings.TrimSpace(e.Label))
+				continue
+			}
+			j := d.find(n)
+			if j < 0 {
+				return nil, nil, fmt.Errorf("profile: inputs: %q is not a command of the profile, nor an input the hub has", n)
+			}
 			pr := press(n)
-			name := d.Commands[d.find(n)].Name
+			name := d.Commands[j].Name
 			entries = append(entries, record.InputEntry{Command: pr.Command, Code: pr.Code, Ordinal: byte(i + 1), Label: name})
 			names = append(names, name)
 		}
@@ -494,7 +507,8 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 			mode = record.InputsNone
 		}
 		in := st.Inputs
-		if in == nil || in.Mode != mode || !sameInputs(in.Entries, entries) {
+		inputsSame = in != nil && in.Mode == mode && sameInputs(in.Entries, entries)
+		if !inputsSame {
 			var page *record.Inputs
 			if in != nil {
 				cp := *in // keeps the control keys and favorites
@@ -519,6 +533,7 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 			want.PowerMode, want.PowerStyle = powerMode, powerStyle
 		}
 		switch {
+		case inputsSame && len(d.Inputs) > 0:
 		case len(d.Inputs) > 0:
 			want.InputMode = record.InputsDirect
 		case d.Inputs != nil:
@@ -570,6 +585,25 @@ const (
 	powerMode  = 1
 	powerStyle = 3
 )
+
+// ownInput finds the input of the hub's inputs page named name that has
+// a code of its own, no command of the device behind it: the app writes
+// those for a device from its catalog (a soundbar's "HDMI eARC").
+func ownInput(st *State, name string) (record.InputEntry, bool) {
+	if st.Inputs == nil {
+		return record.InputEntry{}, false
+	}
+	for _, e := range st.Inputs.Entries {
+		if inputKey(e.Label) != inputKey(name) {
+			continue
+		}
+		if slices.ContainsFunc(st.Commands, func(c *record.Command) bool { return c.ID == e.Command }) {
+			continue
+		}
+		return e, true
+	}
+	return record.InputEntry{}, false
+}
 
 // sameInputs compares input lists by command and position: the app labels
 // inputs with its catalog's names ("Hdmi1"), and those can stay.

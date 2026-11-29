@@ -766,6 +766,10 @@ async function editDevice(id, preset) {
   } catch (e) { errorView(v, e, () => editDevice(id, preset)); return; }
   const original = clone(view.profile);
   const st = { d: clone(view.profile), yaml: view.yaml, yamlDirty: false, tab: 'basics' };
+  // Inputs the hub holds with codes of their own (the Sofabaton app's, for
+  // a device from its catalog): no command behind them, kept by name.
+  const isCmd = (d, x) => d.Commands.some((c) => eqi(c.Name, x));
+  st.own = (st.d.Inputs || []).filter((x) => !isCmd(st.d, x));
   if (!st.d.Buttons) st.d.Buttons = {};
   S.dirty = () => !same(st.d, original) || st.yamlDirty || isNew;
 
@@ -913,6 +917,10 @@ async function editDevice(id, preset) {
 
   const keys = (vv, d) => keyGrid(vv, d.Buttons, cmdOptions(d));
 
+  const inputOptions = (d) => [
+    ...(st.own.length ? [{ group: 'Inputs from the Sofabaton app', options: st.own.map((x) => ({ value: x, label: x })) }] : []),
+    ...cmdOptions(d).slice(1, 2)];
+
   const power = (vv, d) => {
     const opts = cmdOptions(d, '— None —').slice(0, 2);
     vv.append(...section('Power',
@@ -932,10 +940,12 @@ async function editDevice(id, preset) {
           inputs == null ? 'keep' : inputs.length ? 'yes' : 'no', (x) => { d.Inputs = x === 'keep' ? null : x === 'no' ? [] : (d.Inputs && d.Inputs.length ? d.Inputs : []); if (x === 'yes' && !d.Inputs.length && d.Commands.length) d.Inputs.push(d.Commands[0].Name); redraw(); }))),
       inputs && inputs.length ? h('div', { class: 'list steps', style: 'margin-top:10px' }, inputs.map((x, i) => h('div', { class: 'row' },
         h('span', { class: 'n' }, i + 1),
-        h('div', { class: 'fields' }, selectEl(cmdOptions(d).slice(1, 2), x, (y) => { inputs[i] = y; })),
+        h('div', { class: 'fields' }, selectEl(inputOptions(d), x, (y) => { inputs[i] = y; })),
         ...rowTools(inputs, i, redraw)))) : null,
       inputs && inputs.length ? h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: () => { inputs.push(d.Commands[0] ? d.Commands[0].Name : ''); redraw(); } }, '+ Add input')) : null,
-      h('p', { class: 'hint' }, 'The commands that pick each input. Activities switch the device to one of them.')));
+      h('p', { class: 'hint' }, st.own.length
+        ? 'The inputs the Sofabaton app set up keep their own codes; you can also pick a command for an input. Activities switch the device to one of them.'
+        : 'The commands that pick each input. Activities switch the device to one of them.')));
   };
 
   const macros = (vv, d) => {
