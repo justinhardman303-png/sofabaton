@@ -125,6 +125,9 @@ func (c Change) String() string {
 	case Reorder:
 		return fmt.Sprintf("order       %d commands, as the profile lists them", len(c.Order))
 	case Bind:
+		if c.Key.Short == "" {
+			return fmt.Sprintf("button      %v -> hold only %q", c.Binding.Button, c.Key.Long)
+		}
 		s := fmt.Sprintf("button      %v -> %q", c.Binding.Button, c.Key.Short)
 		if c.Key.Long != "" {
 			s += fmt.Sprintf(", long %q", c.Key.Long)

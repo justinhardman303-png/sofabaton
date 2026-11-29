@@ -402,7 +402,11 @@ func ActivityFromHub(st *ActivityState) (*Activity, error) {
 		if !b.Button.IsHardKey() {
 			continue // a favorite
 		}
-		k := Key{Short: press(b.Short)}
+		// A key may run something on a long press only.
+		var k Key
+		if !b.Short.IsZero() {
+			k.Short = press(b.Short)
+		}
 		if !b.Long.IsZero() {
 			k.Long = press(b.Long)
 		}
@@ -515,6 +519,9 @@ func (a *Activity) Validate() error {
 	for name, k := range a.Buttons {
 		if _, err := record.ParseButton(name); err != nil {
 			errs = append(errs, fmt.Errorf("profile: buttons: %w", err))
+		}
+		if k.Short == "" && k.Long == "" {
+			errs = append(errs, fmt.Errorf("profile: buttons: %s runs nothing", name))
 		}
 		for _, p := range []string{k.Short, k.Long} {
 			if p == "" || seqs[strings.ToLower(p)] {

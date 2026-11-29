@@ -244,3 +244,29 @@ func TestRunSteps(t *testing.T) {
 		t.Fatalf("a command the device lacks: %d %v", c, e)
 	}
 }
+
+// A key with only a hold saves, reads back the same, and a tap on it
+// runs the hold.
+func TestHoldOnlyKey(t *testing.T) {
+	ts := demo(t)
+	var v struct{ Profile map[string]any }
+	call(t, ts, "GET", "activities/101/profile", nil, &v)
+	v.Profile["Buttons"].(map[string]any)["Red"] = map[string]any{"Short": "", "Long": "Receiver: Mute"}
+	var plan planView
+	if c := call(t, ts, "POST", "activities/101/apply", map[string]any{"profile": v.Profile, "prune": true}, &plan); c != 200 || len(plan.Done) == 0 {
+		t.Fatalf("apply %d %+v", c, plan)
+	}
+	call(t, ts, "GET", "activities/101/profile", nil, &v)
+	red := v.Profile["Buttons"].(map[string]any)["Red"].(map[string]any)
+	if red["Short"] != "" || red["Long"] != "Receiver: Mute" {
+		t.Fatalf("read back %v", red)
+	}
+	call(t, ts, "POST", "activities/101/plan", map[string]any{"profile": v.Profile, "prune": true}, &plan)
+	if len(plan.Changes) != 0 {
+		t.Fatalf("plans again %q", plan.Changes)
+	}
+	var ran map[string]string
+	if c := call(t, ts, "POST", "entities/101/press", map[string]any{"button": "Red"}, &ran); c != 200 || ran["ran"] != "Receiver: Mute" {
+		t.Fatalf("tap %d %v", c, ran)
+	}
+}

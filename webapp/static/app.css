@@ -225,3 +225,5 @@ dialog.wide { width: min(560px, calc(100vw - 32px)); }
 .searchrow input { flex: 1; min-width: 0; }
 .irresults { margin-top: 12px; max-height: 55vh; overflow: auto; }
 .irresults .list .row { width: 100%; text-align: left; }
+.list.checks .row.group { font-weight: 600; background: var(--card2); }
+.list.checks .row.sub { padding-left: 28px; }

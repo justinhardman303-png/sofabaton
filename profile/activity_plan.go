@@ -116,6 +116,9 @@ func (c ActivityChange) String() string {
 	case ActOrder:
 		return fmt.Sprintf("order       %d macros and favorites", len(c.Order))
 	case ActBind:
+		if c.Key.Short == "" {
+			return fmt.Sprintf("button      %v -> hold only %q", c.Binding.Button, c.Key.Long)
+		}
 		s := fmt.Sprintf("button      %v -> %q", c.Binding.Button, c.Key.Short)
 		if c.Key.Long != "" {
 			s += fmt.Sprintf(", long %q", c.Key.Long)
