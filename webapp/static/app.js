@@ -60,10 +60,44 @@ async function api(method, path, body, opts = {}) {
   return data;
 }
 
-function toast(msg, err) {
+function toast(msg, err, action) {
   const t = h('div', { class: 'toast' + (err ? ' err' : '') }, msg);
+  if (action) {
+    t.append(h('button', { class: 'toast-act', onclick: () => { t.remove(); action.run(); } }, action.label));
+  }
   $('#toasts').append(t);
-  setTimeout(() => t.remove(), err ? 6000 : 2200);
+  setTimeout(() => t.remove(), action ? 8000 : err ? 6000 : 2200);
+}
+
+// toastUndo says a change was made, with a button to undo it.
+function toastUndo(msg) {
+  toast(msg, false, { label: 'Undo', run: () => undoChange() });
+}
+
+// undoChange undoes a change of the history (the last one undoable when
+// id is not given), showing what undoing it does first.
+async function undoChange(id) {
+  try {
+    if (!id) {
+      const list = await api('GET', 'history');
+      const last = list.find((c) => c.undoable);
+      if (!last) { toast('Nothing to undo'); return false; }
+      id = last.id;
+    }
+    const plan = await busy('Checking what undoing it changes…', () => api('POST', `history/${encodeURIComponent(id)}/undo`, undefined, { timeout: 300000 }));
+    if (!plan.changes.length) { toast('Nothing to undo: the hub is as it was before.'); return false; }
+    const changes = plan.changes.filter((c) => !/^sync\b/.test(tidy(c)));
+    const ok = await dialog('Undo this change?', h('div', {},
+      h('p', {}, 'Undoing it changes this on the hub:'),
+      h('ul', { class: 'changes' }, (changes.length ? changes : plan.changes).map((c) => h('li', {}, tidy(c))))),
+    [{ label: 'Cancel', value: false }, { label: 'Undo', value: true, cls: 'primary' }]);
+    if (!ok) return false;
+    await busy('Undoing… (this can take a minute)', () => api('POST', `history/${encodeURIComponent(id)}/undo?apply=1`, undefined, { timeout: 1800000 }));
+    invalidate();
+    toast('Undone');
+    route();
+    return true;
+  } catch (e) { invalidate(); showError(e); return false; }
 }
 
 let busyDepth = 0;
@@ -605,7 +639,7 @@ async function review({ planPath, applyPath, body, what }) {
   try {
     const res = await busy('Saving to the hub… (this can take a minute)', () => api('POST', applyPath, body, { timeout: 300000 }));
     invalidate();
-    toast('Saved');
+    toastUndo('Saved');
     return res;
   } catch (e) {
     invalidate();
@@ -851,7 +885,7 @@ async function editDevice(id, preset) {
           if (!(await confirmBox(`Delete ${original.Name}?`, 'The device, its commands and its place in activities are deleted from the hub. This cannot be undone (unless you have a backup).', 'Delete', true))) return;
           try {
             await busy('Deleting…', () => api('DELETE', `devices/${id}`, undefined, { timeout: 120000 }));
-            S.dirty = null; invalidate(); toast('Deleted'); go('#/devices');
+            S.dirty = null; invalidate(); toastUndo('Deleted'); go('#/devices');
           } catch (e) { showError(e); }
         } }, 'Delete device'))));
     }
@@ -1314,7 +1348,7 @@ async function editActivity(id, preset) {
           if (!(await confirmBox(`Delete ${original.Name}?`, 'The activity, its keys and its macros are deleted from the hub. Its devices stay.', 'Delete', true))) return;
           try {
             await busy('Deleting…', () => api('DELETE', `activities/${id}`, undefined, { timeout: 120000 }));
-            S.dirty = null; invalidate(); toast('Deleted'); go('#/activities');
+            S.dirty = null; invalidate(); toastUndo('Deleted'); go('#/activities');
           } catch (e) { showError(e); }
         } }, 'Delete activity'))));
     }
@@ -1377,22 +1411,38 @@ async function viewBackup() {
   const v = frame({ title: 'Backup', tab: 'backup' });
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
   const prune = h('input', { type: 'checkbox' });
-  file.addEventListener('change', async () => {
-    const f = file.files[0];
-    file.value = '';
-    if (!f) return;
+  const restore = async (blob) => {
     try {
       const q = prune.checked ? '&prune=1' : '';
-      const plan = await busy('Comparing the backup with the hub…', () => api('POST', `restore?apply=0${q}`, f, { timeout: 300000 }));
+      const plan = await busy('Comparing the backup with the hub…', () => api('POST', `restore?apply=0${q}`, blob, { timeout: 300000 }));
       const ok = await dialog(`Restore “${plan.name}”?`, h('div', {}, h('p', {}, 'The plan:'), h('ul', { class: 'changes' }, plan.lines.map((l) => h('li', {}, tidy(l))))),
         [{ label: 'Cancel', value: false }, { label: 'Restore', value: true, cls: 'primary' }]);
       if (!ok) return;
-      const res = await busy('Restoring… this can take several minutes. Keep this page open.', () => api('POST', `restore?apply=1${q}`, f, { timeout: 1800000 }));
+      const res = await busy('Restoring… this can take several minutes. Keep this page open.', () => api('POST', `restore?apply=1${q}`, blob, { timeout: 1800000 }));
       invalidate();
       await dialog('Restored', h('ul', { class: 'changes' }, res.lines.map((l) => h('li', {}, tidy(l)))), [{ label: 'OK', value: 1, cls: 'primary' }]);
+      route();
     } catch (e) { showError(e); }
+  };
+  file.addEventListener('change', async () => {
+    const f = file.files[0];
+    file.value = '';
+    if (f) restore(f);
   });
+  const changesBox = h('div', { class: 'list' }, h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'Loading…')));
+  const keptBox = h('div', { class: 'list' }, h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'Loading…')));
+  const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const kinds = { nightly: 'Nightly', 'before-restore': 'Before a restore', manual: 'Taken by hand' };
   v.append(
+    h('h2', {}, 'Recent changes'),
+    changesBox,
+    h('p', { class: 'hint' }, 'Every change Baton saves can be undone: you see what undoing it changes first. Undoing is a change too, so it can be undone in its turn.'),
+    h('h2', {}, 'Kept backups'),
+    keptBox,
+    h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: async () => {
+      try { await busy('Reading the whole hub… (a minute or two)', () => api('POST', 'backups', undefined, { timeout: 600000 })); toast('Backup kept'); loadKept(); } catch (e) { showError(e); }
+    } }, 'Back up now')),
+    h('p', { class: 'hint' }, 'Baton backs the hub up every night after 3 a.m., and before every restore, keeping the last 14 nightly ones.'),
     h('h2', {}, 'Save a backup'),
     h('div', { class: 'card' },
       h('p', { style: 'margin-top:0' }, 'Downloads everything the hub holds (devices, commands with their codes, keys, activities and macros) as one file.'),
@@ -1404,6 +1454,31 @@ async function viewBackup() {
       h('button', { class: 'btn', onclick: () => file.click() }, 'Choose backup file…')),
     file,
     h('p', { class: 'hint' }, 'Bluetooth devices the hub lacks are skipped by a restore here: create them from their device page so they can pair. Backups are the same files as sbx dump.'));
+
+  async function loadChanges() {
+    try {
+      const list = await api('GET', 'history');
+      if (!list.length) { changesBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'No changes saved from Baton yet.'))); return; }
+      changesBox.replaceChildren(...list.slice(0, 15).map((c) => h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, c.what), h('div', { class: 'sub' }, when(c.time) + (c.undone ? ' · undone' : ''))),
+        c.undoable ? h('button', { class: 'btn small', onclick: async () => { if (await undoChange(c.id)) loadChanges(); } }, 'Undo') : null)));
+    } catch (e) { changesBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow', style: 'color:var(--danger)' }, e.message))); }
+  }
+  async function loadKept() {
+    try {
+      const res = await api('GET', 'backups');
+      if (!res.kept) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub', style: 'white-space:normal' }, 'This server keeps no backups (it has no folder for them).'))); return; }
+      if (!res.files.length) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow sub' }, 'None yet: the first is taken tonight.'))); return; }
+      keptBox.replaceChildren(...res.files.map((f) => h('div', { class: 'row' },
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, when(f.time)), h('div', { class: 'sub' }, `${kinds[f.kind] || f.kind} · ${Math.round(f.size / 1024)} KB`)),
+        h('a', { class: 'btn small', href: `api/backups/${encodeURIComponent(f.name)}?download=1`, download: f.name }, 'Download'),
+        h('button', { class: 'btn small', onclick: async () => {
+          try { const res = await fetch(`api/backups/${encodeURIComponent(f.name)}`); if (!res.ok) throw new Error('That backup is gone.'); restore(await res.blob()); } catch (e) { showError(e); }
+        } }, 'Restore'))));
+    } catch (e) { keptBox.replaceChildren(h('div', { class: 'row' }, h('div', { class: 'grow', style: 'color:var(--danger)' }, e.message))); }
+  }
+  loadChanges();
+  loadKept();
 }
 
 // ---------- settings ----------

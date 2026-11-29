@@ -599,8 +599,10 @@ func (s *Server) planDevice(r *http.Request, apply bool) (any, error) {
 	if apply {
 		run = s.write
 	}
+	var before change
 	err = run(r, func(ctx context.Context, c *hub.Client) error {
-		if _, err := device(ctx, c, did); err != nil {
+		e, err := device(ctx, c, did)
+		if err != nil {
 			return err
 		}
 		st, err := profile.Read(ctx, c, did)
@@ -620,8 +622,16 @@ func (s *Server) planDevice(r *http.Request, apply bool) (any, error) {
 		if !apply || len(changes) == 0 {
 			return nil
 		}
+		y, err := deviceYAML(e, st)
+		if err != nil {
+			return err
+		}
+		before = change{What: fmt.Sprintf("Edited device %q", d.Name), Kind: "device", Op: "edit", Entity: int(did), Name: d.Name, Before: y}
 		return profile.Apply(ctx, c, changes, func(ch profile.Change) { res.Done = append(res.Done, ch.String()) })
 	})
+	if apply && len(res.Done) > 0 {
+		s.record(before)
+	}
 	if err != nil && apply && len(res.Done) > 0 {
 		err = fmt.Errorf("%w (done before it failed: %s)", err, strings.Join(res.Done, "; "))
 	}
@@ -661,6 +671,9 @@ func (s *Server) deviceCreate(r *http.Request) (any, error) {
 		d.ID = 0
 		id, err := profile.Create(ctx, c, d, func(s string) { res.Done = append(res.Done, s) })
 		res.ID = int(id)
+		if id != 0 {
+			s.record(change{What: fmt.Sprintf("Created device %q", d.Name), Kind: "device", Op: "create", Entity: int(id), Name: d.Name})
+		}
 		if err != nil {
 			if id != 0 {
 				return fmt.Errorf("%w (device %d was left on the hub unfinished: delete it and try again)", err, id)
@@ -686,10 +699,15 @@ func (s *Server) deviceDelete(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return nil, s.write(r, func(ctx context.Context, c *hub.Client) error {
-		if _, err := device(ctx, c, did); err != nil {
+		y, name, err := snapshotDevice(ctx, c, did)
+		if err != nil {
 			return err
 		}
-		return c.DeleteDevice(ctx, did)
+		if err := c.DeleteDevice(ctx, did); err != nil {
+			return err
+		}
+		s.record(change{What: fmt.Sprintf("Deleted device %q", name), Kind: "device", Op: "delete", Entity: int(did), Name: name, Before: y})
+		return nil
 	})
 }
 
@@ -770,11 +788,19 @@ func (s *Server) learn(r *http.Request) (any, error) {
 			}
 			p.Buttons[req.Key] = profile.Key{Short: req.Name}
 		}
+		y, err := deviceYAML(e, st)
+		if err != nil {
+			return err
+		}
 		changes, _, err := profile.Plan(p, st, false)
 		if err != nil {
 			return err
 		}
-		return profile.Apply(ctx, c, changes, func(ch profile.Change) { res.Done = append(res.Done, ch.String()) })
+		err = profile.Apply(ctx, c, changes, func(ch profile.Change) { res.Done = append(res.Done, ch.String()) })
+		if len(res.Done) > 0 {
+			s.record(change{What: fmt.Sprintf("Learned %q on %q", req.Name, e.Name), Kind: "device", Op: "edit", Entity: int(did), Name: e.Name, Before: y})
+		}
+		return err
 	})
 	return res, err
 }
@@ -944,6 +970,7 @@ func (s *Server) planActivity(r *http.Request, apply bool) (any, error) {
 	if apply {
 		run = s.write
 	}
+	var before change
 	err = run(r, func(ctx context.Context, c *hub.Client) error {
 		if _, err := activity(ctx, c, aid); err != nil {
 			return err
@@ -962,8 +989,16 @@ func (s *Server) planActivity(r *http.Request, apply bool) (any, error) {
 		if !apply || len(changes) == 0 {
 			return nil
 		}
+		y, err := activityYAML(ctx, c, aid)
+		if err != nil {
+			return err
+		}
+		before = change{What: fmt.Sprintf("Edited activity %q", a.Name), Kind: "activity", Op: "edit", Entity: int(aid), Name: a.Name, Before: y}
 		return profile.ApplyActivity(ctx, c, changes, func(ch profile.ActivityChange) { res.Done = append(res.Done, ch.String()) })
 	})
+	if apply && len(res.Done) > 0 {
+		s.record(before)
+	}
 	if err != nil && apply && len(res.Done) > 0 {
 		err = fmt.Errorf("%w (done before it failed: %s)", err, strings.Join(res.Done, "; "))
 	}
@@ -999,6 +1034,9 @@ func (s *Server) activityCreate(r *http.Request) (any, error) {
 		a.ID = 0
 		id, err := profile.CreateActivity(ctx, c, a, func(s string) { res.Done = append(res.Done, s) })
 		res.ID = int(id)
+		if id != 0 {
+			s.record(change{What: fmt.Sprintf("Created activity %q", a.Name), Kind: "activity", Op: "create", Entity: int(id), Name: a.Name})
+		}
 		if err != nil && id != 0 {
 			return fmt.Errorf("%w (activity %d was left on the hub unfinished: delete it and try again)", err, id)
 		}
@@ -1013,10 +1051,19 @@ func (s *Server) activityDelete(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return nil, s.write(r, func(ctx context.Context, c *hub.Client) error {
-		if _, err := activity(ctx, c, aid); err != nil {
+		e, err := activity(ctx, c, aid)
+		if err != nil {
 			return err
 		}
-		return c.DeleteActivity(ctx, aid)
+		y, err := activityYAML(ctx, c, aid)
+		if err != nil {
+			return err
+		}
+		if err := c.DeleteActivity(ctx, aid); err != nil {
+			return err
+		}
+		s.record(change{What: fmt.Sprintf("Deleted activity %q", e.Name), Kind: "activity", Op: "delete", Entity: int(aid), Name: e.Name, Before: y})
+		return nil
 	})
 }
 
@@ -1030,39 +1077,59 @@ func (s *Server) order(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return nil, s.write(r, func(ctx context.Context, c *hub.Client) error {
-		list, sortEnts := c.Devices, c.SortDevices
-		if req.Activities {
-			list, sortEnts = c.Activities, c.SortActivities
-		}
-		ents, err := list(ctx)
+		before, err := orderOf(ctx, c, req.Activities)
 		if err != nil {
 			return err
 		}
-		ents = sortedBySort(ents)
-		var want []*record.Entity
-		for _, i := range req.IDs {
-			k := slices.IndexFunc(ents, func(e *record.Entity) bool { return int(e.ID) == i })
-			if k < 0 {
-				return bad("no device or activity %d", i)
-			}
-			if slices.Contains(want, ents[k]) {
-				return bad("%q is listed twice", ents[k].Name)
-			}
-			want = append(want, ents[k])
-		}
-		for _, e := range ents {
-			if !slices.Contains(want, e) {
-				want = append(want, e)
-			}
-		}
-		if slices.Equal(want, ents) {
-			return nil
-		}
-		if err := sortEnts(ctx, want); err != nil {
+		if err := s.setOrder(ctx, c, req.Activities, req.IDs); err != nil {
 			return err
 		}
-		return c.SyncOrder(ctx)
+		if after, err := orderOf(ctx, c, req.Activities); err == nil && !slices.Equal(before, after) {
+			what := "devices"
+			if req.Activities {
+				what = "activities"
+			}
+			s.record(change{What: "Reordered the " + what, Kind: "order", Op: "order", Order: before, Activities: req.Activities})
+		}
+		return nil
 	})
+}
+
+// setOrder puts the devices or activities in the order of ids, those
+// not listed after, as they were.
+func (s *Server) setOrder(ctx context.Context, c *hub.Client, activities bool, ids []int) error {
+	list, sortEnts := c.Devices, c.SortDevices
+	if activities {
+		list, sortEnts = c.Activities, c.SortActivities
+	}
+	ents, err := list(ctx)
+	if err != nil {
+		return err
+	}
+	ents = sortedBySort(ents)
+	var want []*record.Entity
+	for _, i := range ids {
+		k := slices.IndexFunc(ents, func(e *record.Entity) bool { return int(e.ID) == i })
+		if k < 0 {
+			return bad("no device or activity %d", i)
+		}
+		if slices.Contains(want, ents[k]) {
+			return bad("%q is listed twice", ents[k].Name)
+		}
+		want = append(want, ents[k])
+	}
+	for _, e := range ents {
+		if !slices.Contains(want, e) {
+			want = append(want, e)
+		}
+	}
+	if slices.Equal(want, ents) {
+		return nil
+	}
+	if err := sortEnts(ctx, want); err != nil {
+		return err
+	}
+	return c.SyncOrder(ctx)
 }
 
 // backup sends a dump of the hub as a file to download.
@@ -1130,7 +1197,22 @@ func (s *Server) restore(r *http.Request) (any, error) {
 			return bad("the backup is of an %v, the hub an %v", src.Variant(), c.Variant())
 		}
 		res.Lines = res.Lines[:0]
-		return profile.Restore(ctx, src, c, profile.ApplyOptions{Prune: prune, DryRun: !apply, Report: say})
+		var saved string
+		if apply && s.opts.Backups != "" {
+			// What the hub held before, to undo the restore.
+			data, name, err := s.dumpHub(ctx, c)
+			if err != nil {
+				return fmt.Errorf("backing the hub up first: %w", err)
+			}
+			if saved, err = s.saveBackup("before-restore", data, name); err != nil {
+				return fmt.Errorf("backing the hub up first: %w", err)
+			}
+		}
+		err := profile.Restore(ctx, src, c, profile.ApplyOptions{Prune: prune, DryRun: !apply, Report: say})
+		if saved != "" {
+			s.record(change{What: fmt.Sprintf("Restored a backup of %q", d.Info.Name), Kind: "hub", Op: "restore", Name: saved})
+		}
+		return err
 	})
 	return res, err
 }

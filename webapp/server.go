@@ -55,6 +55,13 @@ type Options struct {
 	Demo bool
 	// Log, if not nil, gets a line per failed request.
 	Log *log.Logger
+	// Backups is the directory Baton keeps its backups in (nightly, and
+	// before a restore) and the history of its changes, to undo them;
+	// empty, the one beside Config, and with no Config none is kept (the
+	// history then lasts until the server stops).
+	Backups string
+	// NoNightly turns the nightly backup off.
+	NoNightly bool
 }
 
 // Server serves the app and its API.
@@ -65,6 +72,10 @@ type Server struct {
 	// cache keeps the hub's answers across requests and connections: the
 	// hub answers slowly, and the views read the same things again.
 	cache *hub.ReadCache
+	// history is Baton's changes, to undo them.
+	history *history
+	// stop closes when the server does.
+	stop chan struct{}
 
 	mu   sync.Mutex
 	addr netip.Addr
@@ -102,7 +113,10 @@ func New(opts Options) *Server {
 	if opts.Idle == 0 {
 		opts.Idle = 2 * time.Minute
 	}
-	s := &Server{opts: opts, conn: newConn(nil, opts.Idle), cache: &hub.ReadCache{}}
+	if opts.Backups == "" && opts.Config != "" && !opts.Demo {
+		opts.Backups = filepath.Join(filepath.Dir(opts.Config), "backups")
+	}
+	s := &Server{opts: opts, conn: newConn(nil, opts.Idle), cache: &hub.ReadCache{}, history: newHistory(opts.Backups), stop: make(chan struct{})}
 	saved := s.loadConfig()
 	s.name = saved.Name
 	addr := opts.Hub
@@ -113,11 +127,19 @@ func New(opts Options) *Server {
 		s.useHub(addr)
 	}
 	s.routes()
+	if opts.Backups != "" && !opts.NoNightly {
+		go s.nightly()
+	}
 	return s
 }
 
 // Close closes the connection to the hub.
 func (s *Server) Close() error {
+	select {
+	case <-s.stop:
+	default:
+		close(s.stop)
+	}
 	s.conn.close()
 	return nil
 }
@@ -287,6 +309,11 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/order", s.api(s.order))
 	m.HandleFunc("GET /api/backup", s.backup)
 	m.HandleFunc("POST /api/restore", s.api(s.restore))
+	m.HandleFunc("GET /api/backups", s.api(s.backupList))
+	m.HandleFunc("POST /api/backups", s.api(s.backupNow))
+	m.HandleFunc("GET /api/backups/{name}", s.backupGet)
+	m.HandleFunc("GET /api/history", s.api(s.historyList))
+	m.HandleFunc("POST /api/history/{id}/undo", s.api(s.undo))
 	m.HandleFunc("GET /api/templates", s.api(s.templateList))
 	m.HandleFunc("GET /api/templates/{name...}", s.api(s.template))
 	m.HandleFunc("POST /api/import-ir", s.api(s.importIR))
