@@ -198,6 +198,11 @@ func (s *Server) overlayOn(r *http.Request) (any, error) {
 		if len(writes) == 0 {
 			return bad("device %d has none of those keys", dev)
 		}
+		// Open the device's menu first: the writes below clear the read
+		// cache, and a press after them would read the hub again.
+		if err := pressDeviceKey(ctx, c, dev, press); err != nil {
+			return err
+		}
 		// Saved before the writes: a write that fails half way can still
 		// be undone.
 		all[key] = saved
@@ -212,11 +217,9 @@ func (s *Server) overlayOn(r *http.Request) (any, error) {
 		// The hub runs the keys: the remote only needs a sync for its
 		// screen, and syncing makes it busy for a while each time.
 		if req.Sync {
-			if err := c.Sync(ctx, aid); err != nil {
-				return err
-			}
+			return c.Sync(ctx, aid)
 		}
-		return pressDeviceKey(ctx, c, dev, press)
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -356,9 +359,7 @@ func pressDeviceKey(ctx context.Context, c *hub.Client, dev byte, b record.Butto
 	if p.IsZero() {
 		p = keys[i].Long
 	}
-	l, err := newLabels(ctx, c)
-	if err != nil {
-		return err
-	}
-	return runPress(ctx, c, l, dev, p)
+	// The press's own command, as the hub keeps it: no need to read every
+	// device's labels to find it.
+	return c.Run(ctx, p.Device, []record.Step{{Device: p.Device, Command: p.Command, Code: p.Code, Delay: 0xFF}})
 }
