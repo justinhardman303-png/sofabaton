@@ -122,6 +122,7 @@ func (s *Server) overlayOn(r *http.Request) (any, error) {
 		Device  json.RawMessage `json:"device"`
 		Buttons []string        `json:"buttons"`
 		Press   string          `json:"press"`
+		Sync    bool            `json:"sync"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -208,8 +209,12 @@ func (s *Server) overlayOn(r *http.Request) (any, error) {
 				return err
 			}
 		}
-		if err := c.Sync(ctx, aid); err != nil {
-			return err
+		// The hub runs the keys: the remote only needs a sync for its
+		// screen, and syncing makes it busy for a while each time.
+		if req.Sync {
+			if err := c.Sync(ctx, aid); err != nil {
+				return err
+			}
 		}
 		return pressDeviceKey(ctx, c, dev, press)
 	})
@@ -229,6 +234,7 @@ func (s *Server) overlayOff(r *http.Request) (any, error) {
 	}
 	var req struct {
 		Press string `json:"press"`
+		Sync  bool   `json:"sync"`
 	}
 	if r.ContentLength != 0 {
 		if err := decode(r, &req); err != nil {
@@ -273,8 +279,10 @@ func (s *Server) overlayOff(r *http.Request) (any, error) {
 				return err
 			}
 		}
-		if err := c.Sync(ctx, aid); err != nil {
-			return err
+		if req.Sync {
+			if err := c.Sync(ctx, aid); err != nil {
+				return err
+			}
 		}
 		delete(all, key)
 		return s.saveOverlays(all)

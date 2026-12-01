@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+- Key overlays no longer sync the remote each time (it was busy for a
+  while on every switch); pass `"sync": true` to sync it.
+
 ## 0.6.1
 
 - A new command on an MQTT device (one that tells Home Assistant) needs no
