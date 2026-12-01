@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- Turning a key overlay on is quicker: the device key is pressed before
+  the keys are lent, without reading every device's labels.
+
 ## 0.6.2
 
 - Key overlays no longer sync the remote each time (it was busy for a
