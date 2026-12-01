@@ -44,6 +44,18 @@ func cacheKey(req wire.Frame, fam wire.Family) string {
 	return fmt.Sprintf("%02x/%02x/%x", byte(req.Family), byte(fam), req.Payload)
 }
 
+// ExpireLists forgets the device and activity lists read more than age
+// ago, for a read that needs their power state fresh.
+func (rc *ReadCache) ExpireLists(age time.Duration) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	for k, e := range rc.m {
+		if e.list && time.Since(e.at) > age {
+			delete(rc.m, k)
+		}
+	}
+}
+
 func (rc *ReadCache) get(req wire.Frame, fam wire.Family) ([][]byte, error, bool) {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()

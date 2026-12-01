@@ -101,6 +101,9 @@ type Server struct {
 	mac string
 	// overlayMem keeps the overlays when there is no config file.
 	overlayMem map[string]overlaySaved
+	// mqttListOff: until then, the activity states are read from the hub,
+	// the MQTT list having gone unanswered.
+	mqttListOff time.Time
 	// warming and warmed: a warm-up of the cache running, and when the
 	// last ended (see warm).
 	warming bool
