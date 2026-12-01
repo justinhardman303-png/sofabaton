@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- A new command on an MQTT device (one that tells Home Assistant) needs no
+  signal: its Signal is "None", and Add no longer does nothing.
+
 ## 0.6.0
 
 - **Key overlays**: lend an activity's menu keys (arrows, OK, Back, Menu)

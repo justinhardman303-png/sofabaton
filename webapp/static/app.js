@@ -843,8 +843,8 @@ async function commandDialog(d, cmd, isNew) {
   const name = h('input', { value: c.Name, autocapitalize: 'words' });
   const kind = h('select', {},
     [['code', `IR code (${d.IR ? d.IR.Protocol : 'needs a protocol'})`], ['descriptor', 'IR descriptor (P:… string)'], ['data', 'Raw data (hex, as learned)'],
-      ['http', 'HTTP request'], ['json', 'Other (JSON)']].map(([v, l]) => h('option', { value: v }, l)));
-  kind.value = c.Code ? 'code' : c.Descriptor ? 'descriptor' : c.Data ? 'data' : c.HTTP ? 'http' : (c.Hue || c.Roku || c.Sonos) ? 'json' : (d.IR ? 'code' : 'descriptor');
+      ['http', 'HTTP request'], ['json', 'Other (JSON)'], ...(d.MQTT ? [['none', 'None (sent to Home Assistant over MQTT)']] : [])].map(([v, l]) => h('option', { value: v }, l)));
+  kind.value = c.Code ? 'code' : c.Descriptor ? 'descriptor' : c.Data ? 'data' : c.HTTP ? 'http' : (c.Hue || c.Roku || c.Sonos) ? 'json' : d.MQTT ? 'none' : (d.IR ? 'code' : 'descriptor');
   const code = h('input', { value: c.Code ? (c.Code.Decimal ? String(c.Code.Value) : '0x' + c.Code.Value.toString(16).toUpperCase()) : '', placeholder: '0x1A or 26', inputmode: 'text' });
   const desc = h('input', { value: c.Descriptor, placeholder: 'P:NEC R:38400 D:0 S:206 F:26' });
   const data = h('textarea', {}, c.Data || '');
@@ -861,6 +861,7 @@ async function commandDialog(d, cmd, isNew) {
     code: f('Code', code), descriptor: f('Descriptor', desc), data: f('Data (hex)', data),
     http: h('div', {}, f('Method', method), f('URL', url), f('Content type', ctype), f('Body', body)),
     json: f('Fields (JSON)', other),
+    none: h('p', { class: 'hint' }, 'No signal: pressing it tells Home Assistant, which acts on it.'),
   };
   const holder = h('div');
   const show = () => holder.replaceChildren(parts[kind.value]);
@@ -888,7 +889,7 @@ async function commandDialog(d, cmd, isNew) {
     } else if (kind.value === 'http') {
       if (!/^https?:\/\//i.test(url.value.trim())) { err.textContent = 'The URL starts with http:// or https://.'; return false; }
       c.HTTP = { Method: method.value, URL: url.value.trim(), Headers: http.Headers, ContentType: ctype.value.trim(), Body: body.value };
-    } else {
+    } else if (kind.value === 'json') {
       try { Object.assign(c, JSON.parse(other.value)); } catch (e) { err.textContent = 'That is not valid JSON.'; return false; }
     }
     c.Comment = comment.value;
