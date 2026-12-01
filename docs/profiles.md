@@ -56,7 +56,8 @@ commands:
                                        # other forms cannot express
   - {name: Fan, data: "...", rf: 433}  # an RF code (433 or 315 MHz), as
                                        # the hub learned it
-power: {on: Power On, off: Power Off}  # the POWER_ON and POWER_OFF macros
+power: {on: Power On, off: Power Off}  # the POWER_ON and POWER_OFF macros:
+                                       # a command each, or a sequence (below)
 inputs: [HDMI 1, HDMI 2]               # the commands that select each input
                                        # ([] for a device without inputs)
 buttons:                               # the remote's keys on the device's page
@@ -83,8 +84,24 @@ Unknown fields are errors.
 `Ch-`, `Play`, `Pause`, `Rewind`, `Forward`, `Guide`, `DVR`, `Exit`, `Red`,
 `Green`, `Yellow`, `Blue`, `A`, `B`, `C`, `0`-`9`, `-`, `Enter`, and `Power
 On`/`Power Off` (rows the app binds to the device's on and off commands;
-not keys). Case does not matter. `power` takes effect only when both
-macros are a single command; `export` writes it then.
+not keys). Case does not matter.
+
+`power`'s `on` and `off` are each a command, or a sequence of the
+device's commands and waits, for a device that takes several steps to
+switch on or off; a step is written as a device macro's (see [Device
+macros](#device-macros)), and each sequence needs a command:
+
+```yaml
+power:
+  on: [Power On, {wait: 30}, OK]
+  off: [Power Off, {wait: 2}, Power Off]
+```
+
+The hub keeps them as the device's POWER_ON and POWER_OFF macros, which an activity's `power on` and `power off` steps run.
+`export` writes `power` when both macros send only the device's commands
+and waits, a single command by its name; it leaves the hub's duration
+byte of a power step out, and a plan does not rewrite a step for it
+unless the profile gives `hold`.
 
 `inputs` answers the app's "does this device switch inputs?": the
 commands that select each input, in order, for activities to pick from.

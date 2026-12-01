@@ -200,6 +200,6 @@ func Device(name string, addr netip.Addr, apps []App) *profile.Device {
 		}
 		add(a.Name, "launch/"+a.ID)
 	}
-	d.Power = &profile.Power{On: "Power On", Off: "Power Off"}
+	d.Power = &profile.Power{On: profile.Single("Power On"), Off: profile.Single("Power Off")}
 	return d
 }

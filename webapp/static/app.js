@@ -791,10 +791,7 @@ function renameCommand(d, from, to) {
     if (k.Short === from) k.Short = to;
     if (k.Long === from) k.Long = to;
   }
-  if (d.Power) {
-    if (d.Power.On === from) d.Power.On = to;
-    if (d.Power.Off === from) d.Power.Off = to;
-  }
+  if (d.Power) for (const s of [...d.Power.On, ...d.Power.Off]) if (s.Command === from) s.Command = to;
   if (d.Inputs) d.Inputs = d.Inputs.map((x) => (x === from ? to : x));
   for (const m of d.Macros || []) for (const s of m.Steps) if (s.Command === from) s.Command = to;
 }
@@ -807,7 +804,11 @@ function removeCommand(d, name) {
   for (const [b, k] of Object.entries(d.Buttons || {})) {
     if (k.Short === name) { delete d.Buttons[b]; notes.push(`key ${b} unassigned`); } else if (k.Long === name) { k.Long = ''; notes.push(`hold on ${b} cleared`); }
   }
-  if (d.Power && (d.Power.On === name || d.Power.Off === name)) { d.Power = null; notes.push('power commands cleared'); }
+  if (d.Power && [...d.Power.On, ...d.Power.Off].some((s) => s.Command === name)) {
+    d.Power.On = d.Power.On.filter((s) => s.Command !== name);
+    d.Power.Off = d.Power.Off.filter((s) => s.Command !== name);
+    if (!d.Power.On.some((s) => s.Command) || !d.Power.Off.some((s) => s.Command)) { d.Power = null; notes.push('power setup cleared'); } else notes.push('removed from power');
+  }
   if (d.Inputs && d.Inputs.includes(name)) { d.Inputs = d.Inputs.filter((x) => x !== name); notes.push('removed from inputs'); }
   for (const m of d.Macros || []) {
     const n = m.Steps.length;
@@ -909,6 +910,10 @@ async function editDevice(id, preset) {
     await loadMeta();
     view = preset || await api('GET', `devices/${id}/profile`, undefined, { timeout: 120000 });
   } catch (e) { errorView(v, e, () => editDevice(id, preset)); return; }
+  // Power on and off are step lists; an older page's form, a command's
+  // name each, is read as one step.
+  const steps = (x) => (Array.isArray(x) ? x : x ? [{ Command: x, Seconds: 0, Hold: 0 }] : []);
+  if (view.profile.Power) view.profile.Power = { On: steps(view.profile.Power.On), Off: steps(view.profile.Power.Off) };
   const original = clone(view.profile);
   const st = { d: clone(view.profile), yaml: view.yaml, yamlDirty: false, tab: 'basics' };
   // Inputs the hub holds with codes of their own (the Sofabaton app's, for
@@ -1091,19 +1096,58 @@ async function editDevice(id, preset) {
   const inputOptions = (d) => [
     ...(st.own.length ? [{ group: 'Inputs from the Sofabaton app', options: st.own.map((x) => ({ value: x, label: x })) }] : cmdOptions(d).slice(1, 2))];
 
+  // tryPower runs a power sequence now, as it is in the editor: each
+  // command sent as the command's Send does, each wait waited here.
+  const tryPower = async (d, steps) => {
+    try {
+      await busy(`Running ${steps.length} step${steps.length === 1 ? '' : 's'}…`, async () => {
+        for (const s of steps) {
+          if (s.Command) await api('POST', `devices/${id}/test`, { profile: d, command: s.Command }, { timeout: 60000 });
+          else await new Promise((r) => setTimeout(r, (s.Seconds || 1) * 1000));
+        }
+      });
+      toast('Ran the steps');
+    } catch (e) { showError(e); }
+  };
+
+  // power edits the device's power on and off: each a command, or a
+  // sequence of commands and waits for a device that takes several steps.
   const power = (vv, d) => {
-    const opts = cmdOptions(d, '— None —').slice(0, 2);
-    vv.append(...section('Power',
-      h('div', { class: 'list' },
-        h('div', { class: 'row' }, h('label', {}, 'Turn on with'), selectEl(opts, d.Power ? d.Power.On : '', (x) => {
-          d.Power = x || (d.Power && d.Power.Off) ? { On: x, Off: d.Power ? d.Power.Off : '' } : null; if (d.Power && !d.Power.On && !d.Power.Off) d.Power = null;
-        })),
-        h('div', { class: 'row' }, h('label', {}, 'Turn off with'), selectEl(opts, d.Power ? d.Power.Off : '', (x) => {
-          d.Power = x || (d.Power && d.Power.On) ? { On: d.Power ? d.Power.On : '', Off: x } : null; if (d.Power && !d.Power.On && !d.Power.Off) d.Power = null;
-        }))),
-      h('p', { class: 'hint' }, 'Activities send these to switch the device on and off. A device with one power toggle uses the same command for both.')));
-    const inputs = d.Inputs;
     const redraw = () => draw();
+    const pick = (...names) => { for (const n of names) { const c = d.Commands.find((x) => eqi(x.Name, n)); if (c) return c.Name; } return d.Commands[0] ? d.Commands[0].Name : ''; };
+    if (!d.Power) {
+      vv.append(...section('Power',
+        h('p', { class: 'hint' }, 'Not set up: activities cannot switch this device on and off.'),
+        d.Commands.length ? h('div', { class: 'btns' }, h('button', { class: 'btn primary small', onclick: () => {
+          d.Power = { On: [{ Command: pick('Power On', 'Power', 'On'), Seconds: 0, Hold: 0 }], Off: [{ Command: pick('Power Off', 'Power', 'Off'), Seconds: 0, Hold: 0 }] };
+          redraw();
+        } }, 'Set up power')) : null));
+    } else {
+      const seq = (title, steps) => {
+        const kids = [
+          h('div', { class: 'list steps' }, steps.map((s, i) => h('div', { class: 'row' },
+            h('span', { class: 'n' }, i + 1),
+            h('div', { class: 'fields' },
+              selectEl([{ value: 'cmd', label: 'Send' }, { value: 'wait', label: 'Wait' }], s.Command ? 'cmd' : 'wait', (x) => {
+                if (x === 'wait') { s.Command = ''; s.Seconds = 1; s.Hold = 0; } else { s.Command = pick('Power'); s.Seconds = 0; } redraw();
+              }),
+              s.Command !== '' ? selectEl(cmdOptions(d).slice(1, 2), s.Command, (x) => { s.Command = x; })
+                : h('input', { type: 'number', min: 1, max: 254, value: s.Seconds || 1, 'aria-label': 'Seconds', onchange: (e) => { s.Seconds = Math.max(1, Math.min(254, Math.round(+e.target.value) || 1)); e.target.value = s.Seconds; } }),
+              s.Command !== '' ? null : h('span', { class: 'sub', style: 'flex:0 0 auto;align-self:center;color:var(--muted)' }, 'sec')),
+            ...rowTools(steps, i, redraw)))),
+          h('div', { class: 'btns' },
+            h('button', { class: 'btn small', onclick: () => { steps.push({ Command: pick('Power'), Seconds: 0, Hold: 0 }); redraw(); } }, '+ Command'),
+            h('button', { class: 'btn small', onclick: () => { steps.push({ Command: '', Seconds: 1, Hold: 0 }); redraw(); } }, '+ Wait'),
+            isNew ? null : h('button', { class: 'btn small', onclick: () => tryPower(d, steps) }, '▷ Try')),
+        ];
+        if (!steps.some((x) => x.Command)) kids.push(h('p', { class: 'hint', style: 'color:var(--danger)' }, 'Add at least one command.'));
+        return [h('h2', {}, title), ...kids];
+      };
+      vv.append(...seq('Power on', d.Power.On), ...seq('Power off', d.Power.Off),
+        h('p', { class: 'hint' }, 'Activities run these to switch the device on and off. One command is enough for most devices (a device with one power toggle uses it for both); add more, with waits, for one that takes several steps, such as a projector that asks to press Power again.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn link small', onclick: () => { d.Power = null; redraw(); } }, 'Remove power setup')));
+    }
+    const inputs = d.Inputs;
     vv.append(...section('Inputs',
       h('div', { class: 'list' },
         h('div', { class: 'row' }, h('label', {}, 'Switches inputs'), selectEl([{ value: 'keep', label: 'Leave as is' }, { value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],

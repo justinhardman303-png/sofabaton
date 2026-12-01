@@ -155,7 +155,11 @@ func apply(ctx context.Context, args []string, stdin io.Reader, stdout, stderr i
 		}
 		fmt.Fprintf(stdout, "create device %q with %d commands, %d buttons", p.Name, len(p.Commands), len(p.Buttons))
 		if p.Power != nil {
-			fmt.Fprintf(stdout, ", powered by %q and %q", p.Power.On, p.Power.Off)
+			if on, off := p.Power.On.Command(), p.Power.Off.Command(); on != "" && off != "" {
+				fmt.Fprintf(stdout, ", powered by %q and %q", on, off)
+			} else {
+				fmt.Fprintf(stdout, ", powered on by %s and off by %s", p.Power.On, p.Power.Off)
+			}
 		}
 		fmt.Fprintln(stdout)
 		if *dry {

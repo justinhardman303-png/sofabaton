@@ -7,6 +7,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Device power as sequences: a profile's `power: {on:, off:}` takes a
+  command, as before, or a list of commands and waits
+  (`on: [Power On, {wait: 3}, Power On]`) for a device that takes several
+  steps to switch on or off; read back from the hub, planned and renamed
+  like a device macro's steps (`profile.PowerSteps`). Baton (app 0.5.0)
+  edits them, with ▷ Try.
 - Baton (app 0.4.0): a history of its changes, each undone with the plan
   shown first (`webapp/history.go`); nightly backups and one before every
   restore (`Options.Backups`); activities started and stopped over the

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- **Power sequences**: a device's Power on and Power off can be several
+  steps, commands and waits, for a device that takes more than one press
+  to switch on or off (a projector that asks to press Power again).
+  Device › Power & inputs: + Command, + Wait, and ▷ Try to run the steps
+  before saving. Activities run them as before, when they power the
+  device on or off.
+- A device with no power setup shows "Set up power", and one with it
+  "Remove power setup".
+
 ## 0.4.2
 
 - Keys can run something on a hold only, with nothing on a press (the
