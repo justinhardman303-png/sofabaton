@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- **Key overlays**: lend an activity's menu keys (arrows, OK, Back, Menu)
+  to one of its devices for a while, then give them back, from Home
+  Assistant or a script: `POST /api/activities/{id}/overlay` with
+  `{"device": "NexiGo", "press": "Menu"}` turns it on, `DELETE` with
+  `{"press": "Back"}` turns it off, `GET` says whether it is on. Only the
+  short presses change, so a hold bound on those keys keeps working. What
+  the keys did before is saved, so an overlay survives a restart.
+
 ## 0.5.0
 
 - **Power sequences**: a device's Power on and Power off can be several

@@ -99,6 +99,8 @@ type Server struct {
 	ir irIndex
 	// mac is the hub's MAC, as its MQTT topics spell it.
 	mac string
+	// overlayMem keeps the overlays when there is no config file.
+	overlayMem map[string]overlaySaved
 	// warming and warmed: a warm-up of the cache running, and when the
 	// last ended (see warm).
 	warming bool
@@ -314,6 +316,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/devices/{id}/learn", s.api(s.learn))
 	m.HandleFunc("POST /api/devices/{id}/pair", s.api(s.pair))
 	m.HandleFunc("POST /api/devices/{id}/test", s.api(s.testCommand))
+	m.HandleFunc("GET /api/activities/{id}/overlay", s.api(s.overlayStatus))
+	m.HandleFunc("POST /api/activities/{id}/overlay", s.api(s.overlayOn))
+	m.HandleFunc("DELETE /api/activities/{id}/overlay", s.api(s.overlayOff))
 
 	m.HandleFunc("GET /api/activities/{id}/profile", s.api(s.activityProfile))
 	m.HandleFunc("POST /api/activities/{id}/plan", s.api(s.activityPlan))
