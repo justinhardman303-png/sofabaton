@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.5
+
+- Pages no longer wait 8 s for the activities that are on: the hub does
+  not answer that over MQTT while Baton holds its connection, so Baton
+  asks the hub directly after one miss.
+
 ## 0.6.4
 
 - Faster pages with idle_seconds 0 (Baton keeps the hub): what Baton read

@@ -157,16 +157,29 @@ func (s *Server) nowOn(r *http.Request) (any, error) {
 	}{Activities: []int{}}
 	_, berr := s.broker(r.Context())
 	res.MQTT = berr == nil
-	if states, err := s.activityStates(r); err == nil {
-		res.Via = "mqtt"
-		for id, on := range states {
-			if on {
-				res.Activities = append(res.Activities, id)
+	// The hub does not answer the MQTT list while it serves Baton's own
+	// connection, so each ask waited out mqttWait (8 s) on every page.
+	// After a miss, ask the hub directly for a while.
+	s.mu.Lock()
+	skip := time.Now().Before(s.mqttListOff)
+	s.mu.Unlock()
+	if !skip {
+		states, err := s.activityStates(r)
+		if err == nil {
+			res.Via = "mqtt"
+			for id, on := range states {
+				if on {
+					res.Activities = append(res.Activities, id)
+				}
 			}
+			return res, nil
 		}
-		return res, nil
+		s.mu.Lock()
+		s.mqttListOff = time.Now().Add(10 * time.Minute)
+		s.mu.Unlock()
 	}
 	res.Via = "hub"
+	s.cache.ExpireLists(10 * time.Second)
 	err := s.read(r, func(ctx context.Context, c *hub.Client) error {
 		acts, err := c.Activities(ctx)
 		if err != nil {
