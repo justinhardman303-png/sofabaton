@@ -263,7 +263,7 @@ func TestCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Name, d.Power.Off = "ZZ Test", "OK"
+	d.Name, d.Power.Off = "ZZ Test", profile.Single("OK")
 	var steps []string
 	id, err := profile.Create(ctx, c, d, func(s string) { steps = append(steps, s) })
 	// The hub gives the lowest free id: 1 on this one, as on our X2.
@@ -289,7 +289,7 @@ func TestCreate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Power == nil || back.Power.On != "Power On" || back.Power.Off != "OK" || len(back.Inputs) != 2 || back.Inputs[1] != "Focus" || len(back.Buttons) != 3 || len(back.Commands) != 4 {
+	if back.Power == nil || back.Power.On.Command() != "Power On" || back.Power.Off.Command() != "OK" || len(back.Inputs) != 2 || back.Inputs[1] != "Focus" || len(back.Buttons) != 3 || len(back.Commands) != 4 {
 		t.Fatalf("read back %+v", back)
 	}
 	if err := c.DeleteDevice(ctx, id); err != nil {

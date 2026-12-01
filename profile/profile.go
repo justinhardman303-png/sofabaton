@@ -27,6 +27,7 @@ package profile
 import (
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -76,7 +77,8 @@ type Device struct {
 	Commands []Command `yaml:"commands"`
 	Buttons  Buttons   `yaml:"buttons,omitempty"`
 	// Power, when set, makes the device's power macros, which
-	// activities run to switch it on and off, send one command each.
+	// activities run to switch it on and off: a command each, or a
+	// sequence of commands and waits.
 	Power *Power `yaml:"power,omitempty"`
 	// Inputs, when set, are the commands that select each of the device's
 	// inputs, in order: activities switch the device to one of them. An
@@ -111,11 +113,93 @@ func (l *InputList) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// Power names the commands of a device's POWER_ON and POWER_OFF
-// macros.
+// Power is what a device's POWER_ON and POWER_OFF macros run: a
+// command each ("on: Power On"), or a sequence of the device's commands
+// and waits, for a device that takes several steps to switch on or off:
+//
+//	power:
+//	  on: [Power On, {wait: 3}, Power On]
+//	  off: Power Off
 type Power struct {
-	On  string `yaml:"on"`
-	Off string `yaml:"off"`
+	On  PowerSteps `yaml:"on"`
+	Off PowerSteps `yaml:"off"`
+}
+
+// PowerSteps is a power macro's steps, as a device macro's.
+type PowerSteps []DeviceStep
+
+// Single is the steps of a macro that sends one command.
+func Single(command string) PowerSteps { return PowerSteps{{Command: command}} }
+
+// Command is the command of a macro of a single command, or "".
+func (p PowerSteps) Command() string {
+	if len(p) == 1 && p[0].Hold == 0 {
+		return p[0].Command
+	}
+	return ""
+}
+
+// String is the steps as the plan shows them: "Power On, wait 3, Input".
+func (p PowerSteps) String() string {
+	parts := make([]string, len(p))
+	for i, s := range p {
+		switch {
+		case s.Command == "":
+			parts[i] = fmt.Sprintf("wait %d", s.Seconds)
+		case s.Hold != 0:
+			parts[i] = fmt.Sprintf("%s (hold %d)", s.Command, s.Hold)
+		default:
+			parts[i] = s.Command
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// MarshalYAML writes a single command as its name, and a sequence as a
+// list.
+func (p PowerSteps) MarshalYAML() (any, error) {
+	if c := p.Command(); c != "" {
+		return c, nil
+	}
+	n := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	for _, s := range p {
+		v, err := s.MarshalYAML()
+		if err != nil {
+			return nil, err
+		}
+		n.Content = append(n.Content, v.(*yaml.Node))
+	}
+	return n, nil
+}
+
+// UnmarshalYAML reads a command's name or a list of steps.
+func (p *PowerSteps) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*p = Single(n.Value)
+		return nil
+	}
+	var steps []DeviceStep
+	if err := n.Decode(&steps); err != nil {
+		return err
+	}
+	*p = steps
+	return nil
+}
+
+// UnmarshalJSON reads a list of steps, or a command's name as Baton's
+// pages before power sequences sent it.
+func (p *PowerSteps) UnmarshalJSON(b []byte) error {
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		*p = Single(name)
+		return nil
+	}
+	var steps []DeviceStep
+	if err := json.Unmarshal(b, &steps); err != nil {
+		return err
+	}
+	*p = steps
+	return nil
 }
 
 // IR is the IR protocol a device's codes share, and its parameters.
@@ -290,9 +374,21 @@ func (d *Device) Validate() error {
 	errs = append(errs, d.validateButtons()...)
 	errs = append(errs, d.validateMacros()...)
 	if p := d.Power; p != nil {
-		for _, c := range []string{p.On, p.Off} {
-			if d.find(c) < 0 {
-				errs = append(errs, fmt.Errorf("profile: power: %q is not a command of the profile", c))
+		for _, seq := range []struct {
+			name  string
+			steps PowerSteps
+		}{{"on", p.On}, {"off", p.Off}} {
+			if !slices.ContainsFunc(seq.steps, func(s DeviceStep) bool { return s.Command != "" }) {
+				errs = append(errs, fmt.Errorf("profile: power: %s sends no command", seq.name))
+			}
+			for i, s := range seq.steps {
+				if s.Command != "" && d.find(s.Command) < 0 {
+					if len(seq.steps) == 1 {
+						errs = append(errs, fmt.Errorf("profile: power: %q is not a command of the profile", s.Command))
+					} else {
+						errs = append(errs, fmt.Errorf("profile: power: %s, step %d: %q is not a command of the profile", seq.name, i+1, s.Command))
+					}
+				}
 			}
 		}
 	}
@@ -532,19 +628,34 @@ func FromHub(dev *record.Entity, st *State) (*Device, error) {
 	}
 	var power Power
 	for _, m := range st.Macros {
-		if len(m.Steps) != 1 {
-			continue // more than a command: not what a profile describes
+		if m.ID != record.MacroPowerOn && m.ID != record.MacroPowerOff {
+			continue
 		}
-		name, ok := name(record.Press{Device: m.Steps[0].Device, Command: m.Steps[0].Command})
-		switch {
-		case !ok:
-		case m.ID == record.MacroPowerOn:
-			power.On = name
-		case m.ID == record.MacroPowerOff:
-			power.Off = name
+		var steps PowerSteps
+		for _, s := range m.Steps {
+			if s.IsDelay() {
+				steps = append(steps, DeviceStep{Seconds: s.Delay})
+				continue
+			}
+			n, ok := name(record.Press{Device: s.Device, Command: s.Command})
+			if !ok {
+				steps = nil // a step the profile cannot name: left as the hub has it
+				break
+			}
+			// The duration byte of power steps is the hub's (as an
+			// activity's power steps'): not written back.
+			steps = append(steps, DeviceStep{Command: n})
+		}
+		if !slices.ContainsFunc(steps, func(s DeviceStep) bool { return s.Command != "" }) {
+			continue
+		}
+		if m.ID == record.MacroPowerOn {
+			power.On = steps
+		} else {
+			power.Off = steps
 		}
 	}
-	if power.On != "" && power.Off != "" {
+	if power.On != nil && power.Off != nil {
 		d.Power = &power
 	}
 	if t, err := dev.DeviceTail(); err == nil && t.InputMode == record.InputsNoSwitch {

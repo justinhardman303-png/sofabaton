@@ -102,7 +102,8 @@ func (cfg *Config) RemoveDevice(name string) error {
 
 // RemoveCommand removes a device's command, and what uses it: the
 // device's keys (a long press that uses it goes, a short press takes the
-// whole key), power (both of it), inputs and macro steps, and the
+// whole key), power steps (and the power setup, when a sequence is left
+// with no command), inputs and macro steps, and the
 // activities' keys, steps and favorites.
 func (cfg *Config) RemoveCommand(device, name string) error {
 	d := cfg.Device(device)
@@ -124,8 +125,15 @@ func (cfg *Config) RemoveCommand(device, name string) error {
 			d.Buttons[k] = Key{Short: key.Short}
 		}
 	}
-	if d.Power != nil && (is(d.Power.On) || is(d.Power.Off)) {
-		d.Power = nil
+	if p := d.Power; p != nil {
+		// The command's steps go; a sequence left with no command takes
+		// the power setup with it (both, as the hub wants them).
+		drop := func(s DeviceStep) bool { return is(s.Command) }
+		p.On, p.Off = slices.DeleteFunc(p.On, drop), slices.DeleteFunc(p.Off, drop)
+		cmd := func(s DeviceStep) bool { return s.Command != "" }
+		if !slices.ContainsFunc(p.On, cmd) || !slices.ContainsFunc(p.Off, cmd) {
+			d.Power = nil
+		}
 	}
 	if d.Inputs != nil {
 		d.Inputs = slices.DeleteFunc(d.Inputs, is)
@@ -299,7 +307,13 @@ func (d *Device) commandRefs(fn func(cmd string) string) {
 		d.Buttons[k] = key
 	}
 	if d.Power != nil {
-		d.Power.On, d.Power.Off = fn(d.Power.On), fn(d.Power.Off)
+		for _, seq := range []PowerSteps{d.Power.On, d.Power.Off} {
+			for j, s := range seq {
+				if s.Command != "" {
+					seq[j].Command = fn(s.Command)
+				}
+			}
+		}
 	}
 	for i, in := range d.Inputs {
 		d.Inputs[i] = fn(in)

@@ -136,7 +136,10 @@ func (c Change) String() string {
 	case Unbind:
 		return fmt.Sprintf("button      %v unbound", c.Binding.Button)
 	case PowerMacro:
-		return fmt.Sprintf("macro       %s -> %q", c.Macro.Label, c.Name)
+		if len(c.Macro.Steps) == 1 {
+			return fmt.Sprintf("macro       %s -> %q", c.Macro.Label, c.Name)
+		}
+		return fmt.Sprintf("macro       %s -> %s", c.Macro.Label, c.Name)
 	case Inputs:
 		if len(c.Names) == 0 {
 			return "inputs      none: the device does not switch inputs"
@@ -454,19 +457,26 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 
 	if p := d.Power; p != nil {
 		for _, seq := range []struct {
-			id      byte
-			label   string
-			command string
+			id    byte
+			label string
+			steps PowerSteps
 		}{{record.MacroPowerOn, "POWER_ON", p.On}, {record.MacroPowerOff, "POWER_OFF", p.Off}} {
-			pr := press(seq.command)
-			step := record.Step{Device: pr.Device, Command: pr.Command, Code: pr.Code, Delay: 0xFF}
+			var steps []record.Step
+			for _, s := range seq.steps {
+				if s.Command == "" {
+					steps = append(steps, waitStep(s.Seconds))
+					continue
+				}
+				pr := press(s.Command)
+				steps = append(steps, record.Step{Device: pr.Device, Command: pr.Command, Code: pr.Code, Duration: s.Hold, Delay: 0xFF})
+			}
 			var m *record.Macro
 			for _, x := range st.Macros {
 				if x.ID == seq.id {
 					m = x
 				}
 			}
-			if m != nil && len(m.Steps) == 1 && m.Steps[0].Device == step.Device && m.Steps[0].Command == step.Command {
+			if m != nil && samePower(m.Steps, steps) {
 				continue
 			}
 			if m == nil {
@@ -477,8 +487,8 @@ func Plan(d *Device, st *State, prune bool) (changes []Change, kept []*record.Co
 				cp := *m // keeps the hub's label slot, which it insists on
 				m = &cp
 			}
-			m.Steps = []record.Step{step}
-			changes = append(changes, Change{Kind: PowerMacro, Macro: m, Name: d.Commands[d.find(seq.command)].Name})
+			m.Steps = steps
+			changes = append(changes, Change{Kind: PowerMacro, Macro: m, Name: seq.steps.String()})
 		}
 	}
 
@@ -680,4 +690,17 @@ func Apply(ctx context.Context, c *hub.Client, changes []Change, done func(Chang
 		}
 	}
 	return nil
+}
+
+// samePower tells whether a power macro on the hub does what the
+// profile's steps do: the same commands and waits in the same order. The
+// duration byte of a command step counts only when the profile gives it
+// (the hub keeps its own on the steps the app wrote).
+func samePower(hub, want []record.Step) bool {
+	return slices.EqualFunc(hub, want, func(x, y record.Step) bool {
+		if x.IsDelay() || y.IsDelay() {
+			return x.IsDelay() && y.IsDelay() && x.Delay == y.Delay
+		}
+		return x.Device == y.Device && x.Command == y.Command && (y.Duration == 0 || x.Duration == y.Duration)
+	})
 }
