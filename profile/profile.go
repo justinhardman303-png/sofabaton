@@ -509,11 +509,17 @@ func FromHub(dev *record.Entity, st *State) (*Device, error) {
 		return c.Label, true
 	}
 	for _, b := range st.Keymap {
-		short, ok := name(b.Short)
-		if !ok {
-			continue // a key of another device's command: not this profile's
+		var k Key
+		if !b.Short.IsZero() {
+			short, ok := name(b.Short)
+			if !ok {
+				continue // a key of another device's command: not this profile's
+			}
+			k.Short = short
+		} else if b.Long.IsZero() {
+			continue
 		}
-		k := Key{Short: short}
+		var ok bool
 		if !b.Long.IsZero() {
 			if k.Long, ok = name(b.Long); !ok {
 				continue

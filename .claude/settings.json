@@ -1,0 +1,23 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__Home_Assistant__ha_get_skill_guide",
+      "mcp__Home_Assistant__ha_search",
+      "mcp__Home_Assistant__ha_get_state",
+      "mcp__Home_Assistant__ha_get_app",
+      "mcp__Home_Assistant__ha_get_logs",
+      "mcp__Home_Assistant__ha_get_history",
+      "mcp__Home_Assistant__ha_config_get_automation",
+      "mcp__Home_Assistant__ha_config_get_scene",
+      "mcp__Home_Assistant__ha_config_get_script",
+      "mcp__Home_Assistant__ha_config_set_automation",
+      "mcp__github__pull_request_read",
+      "mcp__github__create_pull_request",
+      "mcp__github__update_pull_request",
+      "mcp__github__actions_list",
+      "mcp__github__actions_get",
+      "mcp__github__get_file_contents",
+      "mcp__github__list_commits"
+    ]
+  }
+}

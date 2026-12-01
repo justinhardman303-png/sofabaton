@@ -228,3 +228,29 @@ func TestWaitZero(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 }
+
+// A key may run something on a long press only: it loads, validates,
+// plans to a binding with no short press, and reads back the same.
+func TestHoldOnlyKey(t *testing.T) {
+	a, err := profile.LoadActivity(strings.NewReader("activity: A\ndevices: [{device: TV}]\nbuttons:\n  Red: {long: 'TV: Off'}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := a.Buttons["Red"]; k.Short != "" || k.Long != "TV: Off" {
+		t.Fatalf("key %+v", k)
+	}
+	var b strings.Builder
+	if err := a.Encode(&b); err != nil || !strings.Contains(b.String(), "Red: {long: 'TV: Off'}") {
+		t.Fatalf("encoded %q %v", b.String(), err)
+	}
+	if _, err := profile.LoadActivity(strings.NewReader("activity: A\ndevices: [{device: TV}]\nbuttons:\n  Red: {short: '', long: ''}\n")); err == nil {
+		t.Fatal("a key that runs nothing loaded")
+	}
+	d, err := profile.Load(strings.NewReader("device: TV\nir: {protocol: NEC, system: 0x0004}\ncommands:\n  - {name: Off, code: 0x08}\nbuttons:\n  Red: {long: Off}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Buttons["Red"].Long != "Off" {
+		t.Fatalf("device key %+v", d.Buttons["Red"])
+	}
+}

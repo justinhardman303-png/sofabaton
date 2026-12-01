@@ -316,7 +316,7 @@ func (s *Server) remote(r *http.Request) (any, error) {
 		}
 		slices.SortFunc(keys, func(a, b record.Binding) int { return int(a.Button) - int(b.Button) })
 		for _, k := range keys {
-			if !k.Button.IsHardKey() || k.Short.IsZero() {
+			if !k.Button.IsHardKey() || k.Short.IsZero() && k.Long.IsZero() {
 				continue
 			}
 			res.Keys = append(res.Keys, keyView{Button: k.Button.String(), Short: l.press(eid, k.Short), Long: l.press(eid, k.Long)})
@@ -409,8 +409,8 @@ func (s *Server) press(r *http.Request) (any, error) {
 					continue
 				}
 				p := k.Short
-				if req.Long && !k.Long.IsZero() {
-					p = k.Long
+				if (req.Long || p.IsZero()) && !k.Long.IsZero() {
+					p = k.Long // a key with only a hold runs it on a tap too
 				}
 				ran = l.press(eid, p)
 				return runPress(ctx, c, l, eid, p)

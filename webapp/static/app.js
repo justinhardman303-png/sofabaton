@@ -528,8 +528,10 @@ async function viewRemote(id) {
   // key makes a remote key; a key with nothing bound is shown dimmed.
   const key = (btn, label, cls = '') => {
     const k = keys.get(btn);
-    const el = h('button', { class: `key ${cls} ${k ? '' : 'off'}`, type: 'button', title: k ? k.short + (k.long ? ` (hold: ${k.long})` : '') : 'Nothing bound' },
-      label || btn, k && !cls.includes('ok') && label !== k.short ? h('small', {}, k.short) : null);
+    // A key with only a hold shows it, and a tap runs it too.
+    const sub = k ? (k.short || (k.long ? `hold: ${k.long}` : '')) : '';
+    const el = h('button', { class: `key ${cls} ${k ? '' : 'off'}`, type: 'button', title: k ? (k.short || '') + (k.long ? ` (hold: ${k.long})` : '') : 'Nothing bound' },
+      label || btn, k && !cls.includes('ok') && label !== sub ? h('small', {}, sub) : null);
     if (!k) { el.disabled = true; return el; }
     // A hold runs the long press when there is one.
     let timer = null; let held = false;
@@ -540,7 +542,7 @@ async function viewRemote(id) {
     const cancel = () => { clearTimeout(timer); timer = null; };
     el.addEventListener('pointerup', cancel);
     el.addEventListener('pointerleave', cancel);
-    el.addEventListener('click', () => { if (!held) sendKey(btn, el, false); held = false; });
+    el.addEventListener('click', () => { if (!held) sendKey(btn, el, !k.short); held = false; });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     return el;
   };
@@ -1159,7 +1161,7 @@ async function editDevice(id, preset) {
 // keyGrid edits a keymap: every key of the remote, with what a press and
 // a hold run.
 function keyGrid(vv, buttons, options) {
-  vv.append(h('p', { class: 'hint', style: 'margin:0 4px 10px' }, 'What each key of the remote runs. Hold is optional: what a long press runs.'));
+  vv.append(h('p', { class: 'hint', style: 'margin:0 4px 10px' }, 'What each key of the remote runs when pressed, and when held. Either can be left empty: a key can do something only when held.'));
   const groups = [
     ['Power', ['Power', 'Power On', 'Power Off']],
     ['Navigation', ['Up', 'Down', 'Left', 'Right', 'OK', 'Back', 'Home', 'Menu', 'Exit', 'Guide', 'DVR']],
@@ -1174,14 +1176,18 @@ function keyGrid(vv, buttons, options) {
     for (const b of names.filter((n) => known.has(n))) {
       const k = buttons[b];
       const row = h('div', { class: 'row', style: 'flex-wrap:wrap' }, h('label', {}, b),
-        selectEl(options, k ? k.Short : '', (x) => {
-          if (!x) delete buttons[b]; else buttons[b] = { Short: x, Long: (buttons[b] && buttons[b].Long) || '' };
-          holdSel.disabled = !x;
-        }));
-      const holdSel = selectEl([{ value: '', label: 'Hold: nothing' }, ...options.slice(1)], k ? k.Long || '' : '', (x) => { if (buttons[b]) buttons[b].Long = x; });
-      holdSel.disabled = !k;
+        selectEl([{ value: '', label: 'Press: nothing' }, ...options.slice(1)], k ? k.Short : '', (x) => set(x, null)));
+      // Press and hold are each optional: a key can run something on a
+      // hold only (the lights on the colors, say).
+      const set = (short, long) => {
+        const cur = buttons[b] || { Short: '', Long: '' };
+        const next = { Short: short == null ? cur.Short : short, Long: long == null ? cur.Long || '' : long };
+        if (!next.Short && !next.Long) delete buttons[b]; else buttons[b] = next;
+      };
+      const holdSel = selectEl([{ value: '', label: 'nothing' }, ...options.slice(1)], k ? k.Long || '' : '', (x) => set(null, x));
       holdSel.style.fontSize = '13px';
-      row.append(h('div', { style: 'flex-basis:100%;display:flex;justify-content:flex-end' }, holdSel));
+      row.append(h('div', { style: 'flex-basis:100%;display:flex;justify-content:flex-end;align-items:center;gap:6px' },
+        h('span', { style: 'font-size:13px;color:var(--muted)' }, 'Hold'), holdSel));
       list.append(row);
     }
     vv.append(h('h2', {}, title), list);
@@ -1455,11 +1461,11 @@ async function editActivity(id, preset) {
   };
 
   // pickFrom asks which activity to copy from, and reads it.
-  const pickFrom = async (title) => {
+  const pickFrom = async (title, extra) => {
     const acts = await otherActivities();
     if (!acts.length) { toast('There is no other activity to copy from'); return null; }
     const sel = selectEl(acts.map((x) => ({ value: String(x.id), label: x.name.trim() })), String(acts[0].id), () => {});
-    const ok = await dialog(title, h('label', { class: 'field' }, h('span', {}, 'From'), sel), [{ label: 'Cancel', value: false }, { label: 'Next', value: true, cls: 'primary' }]);
+    const ok = await dialog(title, h('div', {}, h('label', { class: 'field' }, h('span', {}, 'From'), sel), extra || null), [{ label: 'Cancel', value: false }, { label: 'Next', value: true, cls: 'primary' }]);
     if (!ok) return null;
     try {
       const p = await busy('Reading the activity…', () => api('GET', `activities/${sel.value}/profile`, undefined, { timeout: 120000 }));
@@ -1471,8 +1477,19 @@ async function editActivity(id, preset) {
   // checklist asks which of items to take.
   const checklist = async (title, intro, items) => {
     const boxes = items.map((it) => h('input', { type: 'checkbox', checked: true }));
+    // Items with a group are listed under its heading, with a box that
+    // ticks or clears the whole group.
+    const rows = [];
+    items.forEach((it, k) => {
+      if (it.group != null && (k === 0 || items[k - 1].group !== it.group)) {
+        const mine = items.map((x, j) => (x.group === it.group ? j : -1)).filter((j) => j >= 0);
+        const all = h('input', { type: 'checkbox', checked: true, onchange: (e) => mine.forEach((j) => { boxes[j].checked = e.target.checked; }) });
+        rows.push(h('label', { class: 'row group' }, all, h('div', { class: 'grow' }, it.group)));
+      }
+      rows.push(h('label', { class: 'row' + (it.group != null ? ' sub' : '') }, boxes[k], h('div', { class: 'grow' }, it.label)));
+    });
     const ok = await dialog(title, h('div', {}, h('p', {}, intro),
-      h('div', { class: 'list checks' }, items.map((it, k) => h('label', { class: 'row' }, boxes[k], h('div', { class: 'grow' }, it.label))))),
+      h('div', { class: 'list checks' }, rows)),
     [{ label: 'Cancel', value: false }, { label: 'Copy', value: true, cls: 'primary' }]);
     return ok ? items.filter((_, k) => boxes[k].checked) : null;
   };
@@ -1504,25 +1521,46 @@ async function editActivity(id, preset) {
   };
 
   const copyKeys = async () => {
-    const from = await pickFrom('Copy keys');
+    let mode = 'both';
+    const modeSel = selectEl([{ value: 'both', label: 'Press and hold' }, { value: 'hold', label: 'Hold only (keeps this activity\'s presses)' }, { value: 'press', label: 'Press only (keeps this activity\'s holds)' }], mode, (x) => { mode = x; });
+    const from = await pickFrom('Copy keys', h('label', { class: 'field', style: 'margin-top:12px' }, h('span', {}, 'Copy'), modeSel));
     if (!from) return;
     const theirMacros = new Set((from.Macros || []).map((m) => m.Name.toLowerCase()));
-    const items = Object.entries(from.Buttons || {}).map(([b, k]) => ({ label: `${b}: ${k.Short}${k.Long ? ` (hold: ${k.Long})` : ''}`, b, k }));
-    if (!items.length) { toast(`${from.Name.trim()} has no keys`); return; }
-    const picked = await checklist('Copy keys', `Pick the keys of ${from.Name.trim()} to copy; they replace this activity's keys of the same name. Keys that run its macros copy the macros too.`, items);
-    if (!picked || !picked.length) return;
+    const order = S.meta.buttons.map((x) => x.name);
     const devOf = (t) => (t && t.includes(': ') ? t.split(': ')[0] : '');
+    const short = (t) => (t ? t.replace(/^[^:]+: /, '') : 'nothing');
+    // What each key gives, by the mode: a press, a hold, or both.
+    const take = (k) => (mode === 'hold' ? k.Long : mode === 'press' ? k.Short : k.Short || k.Long);
+    // Listed by device (of the press, or for holds only of the hold), the
+    // activity's macros last; in each, in the remote's order of keys.
+    const groupOf = (t) => (theirMacros.has(t.toLowerCase()) ? '\uffffMacros' : devOf(t) || t);
+    const items = Object.entries(from.Buttons || {}).filter(([, k]) => take(k)).map(([b, k]) => {
+      const label = mode === 'hold' ? `${b}: hold ${short(k.Long)}`
+        : mode === 'press' ? `${b}: ${short(k.Short)}`
+          : `${b}: ${k.Short ? short(k.Short) : 'nothing'}${k.Long ? ` (hold: ${k.Long})` : ''}`;
+      return { label, b, k, group: groupOf(take(k)) };
+    }).sort((x, y) => x.group.localeCompare(y.group) || order.indexOf(x.b) - order.indexOf(y.b))
+      .map((x) => ({ ...x, group: x.group.replace('\uffff', '') }));
+    if (!items.length) { toast(`${from.Name.trim()} has no ${mode === 'hold' ? 'holds' : mode === 'press' ? 'presses' : 'keys'} to copy`); return; }
+    const what = mode === 'hold' ? 'holds' : mode === 'press' ? 'presses' : 'keys';
+    const picked = await checklist('Copy keys', `Pick the ${what} of ${from.Name.trim()} to copy; they replace this activity's ${what} on the same keys. Keys that run its macros copy the macros too.`, items);
+    if (!picked || !picked.length) return;
+    const used = (k) => (mode === 'hold' ? [k.Long] : mode === 'press' ? [k.Short] : [k.Short, k.Long]);
     const macroNames = new Set();
-    for (const x of picked) for (const t of [x.k.Short, x.k.Long]) if (t && theirMacros.has(t.toLowerCase())) macroNames.add(t.toLowerCase());
+    for (const x of picked) for (const t of used(x.k)) if (t && theirMacros.has(t.toLowerCase())) macroNames.add(t.toLowerCase());
     const macrosCopied = (from.Macros || []).filter((m) => macroNames.has(m.Name.toLowerCase()));
-    const added = await ensureMembers([...picked.flatMap((x) => [devOf(x.k.Short), devOf(x.k.Long)]), ...macrosCopied.flatMap((m) => m.Steps.map((s) => s.Device))]);
+    const added = await ensureMembers([...picked.flatMap((x) => used(x.k).map(devOf)), ...macrosCopied.flatMap((m) => m.Steps.map((s) => s.Device))]);
     for (const m of macrosCopied) {
       st.a.Macros = st.a.Macros || [];
       const k = st.a.Macros.findIndex((x) => eqi(x.Name, m.Name));
       if (k >= 0) st.a.Macros[k] = clone(m); else st.a.Macros.push(clone(m));
     }
-    for (const x of picked) st.a.Buttons[x.b] = clone(x.k);
-    toast(`Copied ${picked.length} key${picked.length > 1 ? 's' : ''}${added.length ? `, and added ${added.join(', ')} to the devices` : ''}`);
+    for (const x of picked) {
+      const cur = st.a.Buttons[x.b] || { Short: '', Long: '' };
+      const next = mode === 'hold' ? { Short: cur.Short, Long: x.k.Long } : mode === 'press' ? { Short: x.k.Short, Long: cur.Long || '' } : clone(x.k);
+      st.a.Buttons[x.b] = next;
+    }
+    toast(`Copied ${picked.length} ${what.replace(/s$/, '')}${picked.length > 1 ? 's' : ''}${added.length ? `, and added ${added.join(', ')} to the devices` : ''}`);
     draw();
   };
 

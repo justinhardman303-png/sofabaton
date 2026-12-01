@@ -13,7 +13,8 @@ coverage.html
 /captures/
 
 # editor and tool metadata
-.claude/
+.claude/*
+!.claude/settings.json
 CLAUDE.md
 .vscode/
 .idea/

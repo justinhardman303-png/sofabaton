@@ -57,10 +57,16 @@ func (bs Buttons) MarshalYAML() (any, error) {
 	return node, nil
 }
 
-// MarshalYAML writes a key with no long press as its command's name.
+// MarshalYAML writes a key with no long press as its command's name, and
+// one with only a long press as {long: …}.
 func (k Key) MarshalYAML() (any, error) {
 	if k.Long == "" {
 		return k.Short, nil
+	}
+	if k.Short == "" {
+		return &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle, Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: "long"}, {Kind: yaml.ScalarNode, Value: k.Long},
+		}}, nil
 	}
 	return &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle, Content: []*yaml.Node{
 		{Kind: yaml.ScalarNode, Value: "short"}, {Kind: yaml.ScalarNode, Value: k.Short},
@@ -125,7 +131,7 @@ func (d *Device) validateButtons() []error {
 			errs = append(errs, fmt.Errorf("profile: buttons: %q and %q are the same key", other, name))
 		}
 		seen[b] = name
-		if k.Short == "" {
+		if k.Short == "" && k.Long == "" {
 			errs = append(errs, fmt.Errorf("profile: buttons: %s has no command", name))
 		}
 		for _, c := range []string{k.Short, k.Long} {

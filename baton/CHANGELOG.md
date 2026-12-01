@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2
+
+- Keys can run something on a hold only, with nothing on a press (the
+  lights on the color keys, say). Saving such a key used to fail or drop
+  it. On the remote view, a tap on such a key runs its hold.
+- Copy keys lists the other activity's keys by device, with a box to
+  tick or clear a whole device, and can copy press and hold, the holds
+  only (keeping this activity's presses), or the presses only.
+
 ## 0.4.1
 
 - Fixed: a soundbar's inputs from the Sofabaton app's catalog (TCL
