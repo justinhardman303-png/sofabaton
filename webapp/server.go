@@ -146,7 +146,32 @@ func New(opts Options) *Server {
 	if opts.Backups != "" && !opts.NoNightly {
 		go s.nightly()
 	}
+	if opts.Idle < 0 && !opts.Demo {
+		// Baton keeps the hub to itself, so no other app changes it behind
+		// its back: what it read stays true until its own writes, which
+		// clear the cache. Keep it, and keep it warm, so a page opens
+		// from memory instead of waiting on the hub (seconds a view).
+		s.cache.TTL = 24 * time.Hour
+		s.cache.ListTTL = 2 * time.Minute
+		go s.keepWarm()
+	}
 	return s
+}
+
+// keepWarm refills the cache in the background: at start, after a change
+// cleared it, and as the device and activity lists (which carry power
+// state) expire.
+func (s *Server) keepWarm() {
+	t := time.NewTicker(warmEvery)
+	defer t.Stop()
+	for {
+		s.warm()
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // Close closes the connection to the hub.

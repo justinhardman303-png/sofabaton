@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.4
+
+- Faster pages with idle_seconds 0 (Baton keeps the hub): what Baton read
+  is kept until its own changes, and refilled in the background, so
+  views open from memory instead of waiting several seconds on the hub.
+
 ## 0.6.3
 
 - Turning a key overlay on is quicker: the device key is pressed before
