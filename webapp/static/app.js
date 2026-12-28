@@ -731,9 +731,9 @@ function dragHandle(list, i, redraw) {
       const mid = rects[from].top + rects[from].height / 2 + dy;
       to = from;
       rects.forEach((rc, k) => {
-        const c = rc.top + rc.height / 2;
-        if (k < from && mid < c) to = Math.min(to, k);
-        if (k > from && mid > c) to = Math.max(to, k);
+        // Half over a row takes its place.
+        if (k < from && mid < rc.bottom) to = Math.min(to, k);
+        if (k > from && mid > rc.top) to = Math.max(to, k);
       });
       rows.forEach((r, k) => {
         if (r === row) return;

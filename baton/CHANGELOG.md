@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- In the editors a row is moved by its left edge, away from Delete on the
+  right, where one was easily tapped for the other.
+
 ## 0.7.0
 
 - A new look. Activities are lit picture tiles, each with its own scene
