@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- A new look. Activities are lit picture tiles, each with its own scene
+  and color, and the one that is on glows; Now shows what plays, with its
+  artwork and progress.
+- The remote looks like one: a ring with OK in the middle, volume and
+  channel rockers, and color and letter keys that say what a press and a
+  hold do.
+- New icons, and light and dark designs; on a wide screen the tabs stand
+  at the side and the remote sits beside its activity.
+- An activity's tile has one button: Start, or Stop when it is on. Both
+  are on its remote.
+
 ## 0.6.5
 
 - Pages no longer wait 8 s for the activities that are on: the hub does

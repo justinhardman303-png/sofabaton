@@ -50,8 +50,9 @@ App store › ⋮ › Repositories, add `https://github.com/justinhardman303-png
 
 ## What it does
 
-- **Activities**: Start and Stop each one, and its remote: every key it
-  binds, its macros and its devices.
+- **Activities**: a tile each, to start it or, when it is on, stop it;
+  and its remote: Start and Stop, every key it binds, its macros and its
+  devices.
 - **Devices**: each one's remote, all its commands, its macros, and
   pairing a Bluetooth device again.
 - **Editing a device**: name, brand, category, icon and color; its IR

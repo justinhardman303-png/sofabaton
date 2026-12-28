@@ -201,13 +201,19 @@ function frame({ title, back, backLabel, right, tab, keepScroll }) {
   $('#title').textContent = title || 'Baton';
   document.title = title ? `${title} · Baton` : 'Baton';
   const b = $('#back');
-  b.hidden = false;
-  b.style.visibility = back ? 'visible' : 'hidden';
+  b.hidden = !back;
+  // A tab's own page has a large title; pages opened from it, a small one.
+  $('#bar').classList.toggle('root', !back);
+  $('#bar').classList.remove('quiet');
+  $('#app').style.removeProperty('--tint');
   $('#back-label').textContent = backLabel || 'Back';
   b.onclick = () => { if (typeof back === 'function') back(); else go(back); };
   const r = $('#bar-right');
   r.replaceChildren(...(right || []));
-  for (const a of document.querySelectorAll('#tabs a')) a.classList.toggle('on', a.dataset.tab === tab);
+  for (const a of document.querySelectorAll('#tabs a')) {
+    a.classList.toggle('on', a.dataset.tab === tab);
+    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
   const v = $('#view');
   v.replaceChildren();
   if (!keepScroll) window.scrollTo(0, 0);
@@ -269,7 +275,7 @@ function refreshBtn(cls = 'bar-btn') {
       toast('Reloading from the hub…');
       route();
     } catch (e) { showError(e); }
-  } }, cls === 'bar-btn' ? '↻' : 'Reload from the hub');
+  } }, cls === 'bar-btn' ? svgIcon('reload') : 'Reload from the hub');
 }
 
 // prefetch loads every activity's and device's remote in the
@@ -345,7 +351,7 @@ async function viewActivities() {
   const v = frame({ title: 'Activities', tab: 'activities', right: [
     refreshBtn(),
     h('button', { class: 'bar-btn', onclick: () => go('#/order/activities') }, 'Order'),
-    h('button', { class: 'bar-btn strong', onclick: () => go('#/new/activity'), 'aria-label': 'New activity' }, '+'),
+    h('button', { class: 'bar-btn add', onclick: () => go('#/new/activity'), 'aria-label': 'New activity' }, svgIcon('plus')),
   ] });
   skeleton(v);
   try {
@@ -359,19 +365,18 @@ async function viewActivities() {
         h('a', { class: 'btn primary', href: '#/new/activity' }, 'Create an activity'))));
       return;
     }
-    const nowBox = h('div');
-    const cards = h('div', { class: 'cards' });
+    const nowBox = h('div', { class: 'wide' });
+    const cards = h('div', { class: 'tiles' });
     const cardOf = new Map();
     for (const a of ov.activities) {
-      const card = h('div', { class: 'card' },
-        h('a', { class: 'top', href: `#/remote/${a.id}` },
-          iconFor(a.icon, '▶︎'),
-          h('div', { class: 'grow' }, h('div', { class: 'name' }, a.name.trim(), h('span', { class: 'onbadge', hidden: true }, 'On')),
-            h('div', { class: 'sub' }, 'Open remote')),
-          h('span', { class: 'chev' }, '›')),
-        h('div', { class: 'btns full' },
-          h('button', { class: 'btn primary', onclick: () => setActivity(a, true) }, 'Start'),
-          h('button', { class: 'btn', onclick: () => setActivity(a, false) }, 'Stop')));
+      const name = a.name.trim();
+      const card = h('div', { class: 'tile', style: `--tint:${tintOf(a)}` },
+        sceneArt(a),
+        h('a', { class: 'open', href: `#/remote/${a.id}` },
+          h('span', { class: 'onbadge', hidden: true }, 'On'),
+          h('span', { class: 'name' }, name)),
+        h('button', { class: 'go', type: 'button', 'aria-label': `Start ${name}`, title: 'Start', onclick: () => setActivity(a, !card.classList.contains('on')) },
+          svgIcon('power'), svgIcon('stop')));
       cardOf.set(a.id, card);
       cards.append(card);
     }
@@ -404,30 +409,41 @@ async function showNow(box, ov, cardOf, hint) {
     const on = now.activities.includes(id);
     card.classList.toggle('on', on);
     card.querySelector('.onbadge').hidden = !on;
+    const b = card.querySelector('.go');
+    b.title = on ? 'Stop' : 'Start';
+    b.setAttribute('aria-label', `${b.title} ${card.querySelector('.name').textContent}`);
   }
   const act = ov.activities.find((a) => now.activities.includes(a.id));
   let play = null;
   try { play = await api('GET', 'now/playing', undefined, { background: true, timeout: 10000 }); } catch { /* none */ }
   if (!act && !(play && play.configured && /playing|paused/.test(play.state))) { box.replaceChildren(); return; }
+  const playing = play && play.configured && /playing|paused/.test(play.state);
+  const art = playing && play.artwork ? `api/now/artwork?t=${Date.now()}` : '';
   const kids = [];
-  if (act) {
-    kids.push(h('div', { class: 'now-act' },
-      h('div', { class: 'grow' }, h('div', { class: 'sub' }, 'On now'), h('div', { class: 'name' }, act.name.trim())),
-      h('button', { class: 'btn small', onclick: () => setActivity(act, false) }, 'Stop'),
-      h('a', { class: 'btn small primary', href: `#/remote/${act.id}` }, 'Remote')));
-  }
-  if (play && play.configured && /playing|paused/.test(play.state)) {
+  if (art) kids.push(h('img', { class: 'glow', src: art, alt: '' }));
+  else if (act) kids.push(sceneArt(act));
+  const words = h('div', { class: 'words' });
+  if (act) words.append(h('div', { class: 'sub' }, 'On now'), h('div', { class: 'title' }, act.name.trim()));
+  if (playing) {
     const fmt = (s) => { s = Math.round(s); const m = Math.floor(s / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`; };
     const line2 = [play.series, play.artist, play.app].filter(Boolean).join(' · ');
-    kids.push(h('div', { class: 'now-play' },
-      play.artwork ? h('img', { class: 'art', src: `api/now/artwork?t=${Date.now()}`, alt: '' }) : null,
+    words.append(h('div', { class: 'now-play' },
+      art ? h('img', { class: 'art', src: art, alt: '' }) : null,
       h('div', { class: 'grow' },
         h('div', { class: 'sub' }, `${play.player} · ${play.state === 'paused' ? 'Paused' : 'Playing'}`),
         h('div', { class: 'name' }, play.title || play.app || 'Something'),
-        line2 ? h('div', { class: 'sub' }, line2) : null,
-        play.duration ? h('div', { class: 'sub' }, `${fmt(play.position || 0)} of ${fmt(play.duration)}`) : null)));
+        line2 ? h('div', { class: 'sub' }, line2) : null)));
+    if (play.duration) {
+      const at = Math.min(100, 100 * (play.position || 0) / play.duration);
+      words.append(h('div', { class: 'progress' }, h('span', {}, fmt(play.position || 0)), h('div', { class: 'track' }, h('i', { style: `width:${at}%` })), h('span', {}, fmt(play.duration))));
+    }
   }
-  box.replaceChildren(h('div', { class: 'card now' }, ...kids));
+  if (act) {
+    words.append(h('div', { class: 'btns' },
+      h('a', { class: 'btn lit', href: `#/remote/${act.id}` }, 'Open remote'),
+      h('button', { class: 'btn glass', onclick: () => setActivity(act, false) }, 'Stop')));
+  }
+  box.replaceChildren(h('div', { class: 'hero', style: act ? `--tint:${tintOf(act)}` : null }, ...kids, words));
 }
 
 async function runMacro(entity, macro, msg) {
@@ -441,7 +457,7 @@ async function viewDevices() {
   const v = frame({ title: 'Devices', tab: 'devices', right: [
     refreshBtn(),
     h('button', { class: 'bar-btn', onclick: () => go('#/order/devices') }, 'Order'),
-    h('button', { class: 'bar-btn strong', onclick: () => go('#/new/device'), 'aria-label': 'New device' }, '+'),
+    h('button', { class: 'bar-btn add', onclick: () => go('#/new/device'), 'aria-label': 'New device' }, svgIcon('plus')),
   ] });
   skeleton(v);
   try {
@@ -455,10 +471,9 @@ async function viewDevices() {
         h('a', { class: 'btn primary', href: '#/new/device' }, 'Add a device'))));
       return;
     }
-    v.append(h('div', { class: 'list' }, ov.devices.map((d) => h('a', { class: 'row', href: `#/remote/${d.id}` },
+    v.append(h('div', { class: 'devs' }, ov.devices.map((d) => h('a', { class: 'dev', href: `#/remote/${d.id}` },
       iconFor(d.icon, d.name.slice(0, 1)),
-      h('div', { class: 'grow' }, h('div', { class: 'name' }, d.name), h('div', { class: 'sub' }, [d.brand, d.kind].filter(Boolean).join(' · '))),
-      h('span', { class: 'chev' }, '›')))));
+      h('div', { class: 'grow' }, h('div', { class: 'name' }, d.name), h('div', { class: 'sub' }, [eqi(d.brand || '', d.name) ? '' : d.brand, d.kind].filter(Boolean).join(' · ')))))));
   } catch (e) { errorView(v, e, viewDevices); }
 }
 
@@ -476,8 +491,8 @@ async function viewOrder(which) {
       h('p', { class: 'hint', style: 'margin-bottom:10px' }, 'The order the remote and the app list them in.'),
       h('div', { class: 'list' }, items.map((it, i) => h('div', { class: 'row' },
         h('div', { class: 'grow name' }, it.name),
-        h('button', { class: 'iconbtn', disabled: i === 0, onclick: (e) => { anchorRow(e.currentTarget, -1); items.splice(i - 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move up' }, '▲'),
-        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: (e) => { anchorRow(e.currentTarget, 1); items.splice(i + 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move down' }, '▼'),
+        h('button', { class: 'iconbtn', disabled: i === 0, onclick: (e) => { anchorRow(e.currentTarget, -1); items.splice(i - 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move up' }, svgIcon('up')),
+        h('button', { class: 'iconbtn', disabled: i === items.length - 1, onclick: (e) => { anchorRow(e.currentTarget, 1); items.splice(i + 1, 0, items.splice(i, 1)[0]); keepScroll(draw); }, 'aria-label': 'Move down' }, svgIcon('down')),
         dragHandle(items, i, () => keepScroll(draw))))),
       h('div', { class: 'btns full' }, h('button', { class: 'btn primary', onclick: save }, 'Save order')));
   };
@@ -513,6 +528,9 @@ async function viewRemote(id) {
   });
   const v2 = $('#view');
   const keys = new Map(r.keys.map((k) => [k.button, k]));
+  // An activity's name is on its picture.
+  $('#bar').classList.toggle('quiet', r.activity);
+  if (r.activity) $('#app').style.setProperty('--tint', tintOf(r));
 
   const sendKey = async (btn, el, long) => {
     S.pressedAt = Date.now();
@@ -525,13 +543,29 @@ async function viewRemote(id) {
     }
   };
 
+  // bare is what a key runs, without the device's name or the key's own
+  // after it: "Soundbar: Night (Blue)" on Blue is "Night".
+  const bare = (t, btn) => {
+    const own = { 'Ch+': 'Ch Up', 'Ch-': 'Ch Down', 'Vol+': 'Vol Up', 'Vol-': 'Vol Down' }[btn] || btn;
+    const s = String(t || '').replace(r.activity ? /^[^:]+: / : '', '');
+    const m = s.match(/^(.+?)\s*\(([^()]+)\)$/);
+    return m && eqi(m[2], own) ? m[1] : s;
+  };
+  const PLAIN = /^(vol(ume)?(up|down)?|mute|back|return|home(page)?|menu|ok|enter|select|play|pause|playpause|rewind|fastforward|forward|ch(annel)?(up|down)?|power(on|off)?|exit|guide)$/i;
+
   // key makes a remote key; a key with nothing bound is shown dimmed.
   const key = (btn, label, cls = '') => {
     const k = keys.get(btn);
-    // A key with only a hold shows it, and a tap runs it too.
-    const sub = k ? (k.short || (k.long ? `hold: ${k.long}` : '')) : '';
-    const el = h('button', { class: `key ${cls} ${k ? '' : 'off'}`, type: 'button', title: k ? (k.short || '') + (k.long ? ` (hold: ${k.long})` : '') : 'Nothing bound' },
-      label || btn, k && !cls.includes('ok') && label !== sub ? h('small', {}, sub) : null);
+    // A key with only a hold shows it, and a tap runs it too. What a key
+    // plainly does (Vol+ turning the volume up) is not said again.
+    const press = k ? bare(k.short, btn) : '';
+    const hold = k && k.long ? bare(k.long, btn) : '';
+    const sub = press ? (PLAIN.test(press.replace(/[^a-z]/gi, '')) || eqi(press, btn) ? '' : press) : hold ? `Hold: ${hold}` : '';
+    const lamp = cls.includes('lamp');
+    const el = h('button', { class: `key ${cls} ${k ? '' : 'off'}`, type: 'button', 'aria-label': lamp || typeof label !== 'string' ? btn : null,
+      title: k ? (k.short || '') + (k.long ? ` (hold: ${k.long})` : '') : 'Nothing bound' },
+    lamp ? [h('span', { class: 'lens' }, label), h('span', { class: 'does' }, press ? h('span', {}, press) : null, hold ? h('small', {}, `Hold: ${hold}`) : null)]
+      : [label || btn, sub && !cls.includes('ok') && !cls.includes('arc') ? h('small', {}, sub) : null]);
     if (!k) { el.disabled = true; return el; }
     // A hold runs the long press when there is one.
     let timer = null; let held = false;
@@ -548,51 +582,56 @@ async function viewRemote(id) {
   };
 
   const box = h('div', { class: 'remote' });
+  const body = h('div', { class: 'handset' });
+  const side = h('div', { class: 'side' });
   // Power: an activity starts and stops; a device runs its power keys.
   if (r.activity) {
-    box.append(h('div', { class: 'power' },
-      h('button', { class: 'btn primary', onclick: () => setActivity(r, true) }, 'Start'),
-      h('button', { class: 'btn', onclick: () => setActivity(r, false) }, 'Stop')));
+    box.append(h('div', { class: 'hero stage' }, sceneArt(r), h('div', { class: 'words' },
+      h('div', { class: 'title' }, r.name.trim()),
+      h('div', { class: 'btns' },
+        h('button', { class: 'btn lit', onclick: () => setActivity(r, true) }, svgIcon('power'), 'Start'),
+        h('button', { class: 'btn glass', onclick: () => setActivity(r, false) }, 'Stop')))));
   } else {
     const pw = [['Power On', 'On'], ['Power', 'Power'], ['Power Off', 'Off']].filter(([b]) => keys.has(b));
-    if (pw.length) box.append(h('div', { class: 'pad' }, pw.map(([b, l]) => key(b, l))));
+    if (pw.length) body.append(h('div', { class: 'pad even' }, pw.map(([b, l]) => key(b, l, 'pw'))));
   }
   const any = (...bs) => bs.some((b) => keys.has(b));
   if (any('Up', 'Down', 'Left', 'Right', 'OK')) {
-    box.append(h('div', { class: 'dpad' },
-      h('span'), key('Up', '▲'), h('span'),
-      key('Left', '◀'), key('OK', 'OK', 'ok'), key('Right', '▶'),
-      h('span'), key('Down', '▼'), h('span')));
+    body.append(h('div', { class: 'dial' },
+      h('div', { class: 'arcs' }, key('Up', svgIcon('up'), 'arc'), key('Right', svgIcon('right'), 'arc'), key('Left', svgIcon('left'), 'arc'), key('Down', svgIcon('down'), 'arc')),
+      key('OK', 'OK', 'ok')));
   }
   if (any('Back', 'Home', 'Menu', 'Exit', 'Guide', 'DVR')) {
-    box.append(h('div', { class: 'pad' }, key('Back', '↩ Back'), key('Home', '⌂ Home'), key('Menu', '☰ Menu')));
-    if (any('Exit', 'Guide', 'DVR')) box.append(h('div', { class: 'pad' }, key('Exit'), key('Guide'), key('DVR')));
+    body.append(h('div', { class: 'pad' }, key('Back', svgIcon('return')), key('Home', svgIcon('home')), key('Menu', svgIcon('menu'))));
+    const more = ['Exit', 'Guide', 'DVR'].filter((b) => keys.has(b));
+    if (more.length) body.append(h('div', { class: 'pad even' }, more.map((b) => key(b))));
   }
   if (any('Vol+', 'Vol-', 'Mute', 'Ch+', 'Ch-')) {
-    box.append(h('div', { class: 'rocker' },
-      h('div', { class: 'col' }, key('Vol+', 'Vol +'), key('Vol-', 'Vol −')),
-      h('div', { class: 'col' }, key('Mute', 'Mute'), h('span')),
-      h('div', { class: 'col' }, key('Ch+', 'Ch +'), key('Ch-', 'Ch −'))));
+    body.append(h('div', { class: 'rocker' },
+      h('div', { class: 'pill' }, key('Vol+', svgIcon('plus')), h('span', {}, 'Vol'), key('Vol-', svgIcon('minus'))),
+      key('Mute', svgIcon('mute'), 'round'),
+      h('div', { class: 'pill' }, key('Ch+', svgIcon('up')), h('span', {}, 'Ch'), key('Ch-', svgIcon('down')))));
   }
   if (any('Rewind', 'Play', 'Pause', 'Forward')) {
-    box.append(h('div', { class: 'pad', style: 'grid-template-columns:repeat(4,1fr)' },
-      key('Rewind', '◀◀'), key('Play', '▶'), key('Pause', '❚❚'), key('Forward', '▶▶')));
+    body.append(h('div', { class: 'pad four' },
+      key('Rewind', svgIcon('rewind')), key('Play', svgIcon('play')), key('Pause', svgIcon('pause')), key('Forward', svgIcon('forward'))));
   }
-  if (any('Red', 'Green', 'Yellow', 'Blue')) {
-    box.append(h('div', { class: 'pad', style: 'grid-template-columns:repeat(4,1fr)' },
-      key('Red', ' ', 'red'), key('Green', ' ', 'green'), key('Yellow', ' ', 'yellow'), key('Blue', ' ', 'blue')));
+  const colors = ['Red', 'Green', 'Yellow', 'Blue'];
+  if (any(...colors)) body.append(h('div', { class: 'pad two' }, colors.map((b) => key(b, '', `lamp ${b.toLowerCase()}`))));
+  const letters = ['A', 'B', 'C'];
+  if (any(...letters)) body.append(h('div', { class: 'pad one' }, letters.filter((b) => keys.has(b)).map((b) => key(b, b, 'lamp letter'))));
+  if (any('1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', 'Enter')) {
+    body.append(h('details', { class: 'more' }, h('summary', {}, 'Number pad'), h('div', { class: 'inner' },
+      h('div', { class: 'pad' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '0', 'Enter'].map((b) => key(b))))));
   }
-  if (any('1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'A', 'B', 'C')) {
-    box.append(h('details', { class: 'more' }, h('summary', {}, 'Number pad'), h('div', { class: 'inner' },
-      h('div', { class: 'pad' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '0', 'Enter', 'A', 'B', 'C'].map((b) => key(b))))));
-  }
+  if (body.childNodes.length) box.append(body);
   if (!r.keys.length) {
     box.append(h('div', { class: 'banner' }, 'No keys are set up for this ' + (r.activity ? 'activity' : 'device') + ' yet. Tap Edit to assign them.'));
   }
 
   const macros = r.macros.filter((m) => m.id !== 198 && m.id !== 199);
   if (macros.length) {
-    box.append(h('details', { class: 'more', open: true }, h('summary', {}, 'Macros'), h('div', { class: 'inner chips' },
+    side.append(h('details', { class: 'more', open: true }, h('summary', {}, 'Macros'), h('div', { class: 'inner chips' },
       macros.map((m) => h('button', { class: 'btn', onclick: () => runMacro(id, m.id, `Running ${m.label}`) }, m.label)))));
   }
   if (!r.activity && r.commands.length) {
@@ -601,16 +640,17 @@ async function viewRemote(id) {
       try { await api('POST', `entities/${id}/press`, { command: c.id }, { timeout: 30000 }); } catch (e) { showError(e); }
       setTimeout(() => el.classList.remove('primary'), 140);
     };
-    box.append(h('details', { class: 'more' }, h('summary', {}, `All commands (${r.commands.length})`), h('div', { class: 'inner chips' },
+    side.append(h('details', { class: 'more' }, h('summary', {}, `All commands (${r.commands.length})`), h('div', { class: 'inner chips' },
       r.commands.map((c) => { const b = h('button', { class: 'btn' }, c.label); b.onclick = () => sendCmd(c, b); return b; }))));
   }
   if (r.activity && r.members.length) {
-    box.append(h('h2', {}, 'Devices in this activity'), h('div', { class: 'list' }, r.members.map((d) => h('a', { class: 'row', href: `#/remote/${d.id}` },
-      iconFor(d.icon, d.name.slice(0, 1)), h('div', { class: 'grow name' }, d.name), h('span', { class: 'chev' }, '›')))));
+    side.append(h('h2', {}, 'Devices in this activity'), h('div', { class: 'list' }, r.members.map((d) => h('a', { class: 'row', href: `#/remote/${d.id}` },
+      iconFor(d.icon, d.name.slice(0, 1)), h('div', { class: 'grow name' }, d.name), h('span', { class: 'chev' }, svgIcon('chev'))))));
   }
   if (!r.activity && r.kind === 'Bluetooth') {
-    box.append(h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => pairDevice(id, r.name) }, 'Pair again')));
+    side.append(h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => pairDevice(id, r.name) }, 'Pair again')));
   }
+  if (side.childNodes.length) box.append(side);
   v2.append(box);
 }
 
@@ -671,7 +711,7 @@ function moveIn(list, i, d) {
 // dragHandle lets a row of a list be dragged to another place: by touch,
 // pen or mouse, the other rows making room as it goes.
 function dragHandle(list, i, redraw) {
-  const hnd = h('span', { class: 'drag', title: 'Drag to move', 'aria-hidden': 'true' }, '⠿');
+  const hnd = h('span', { class: 'drag', title: 'Drag to move', 'aria-hidden': 'true' }, svgIcon('drag'));
   hnd.addEventListener('pointerdown', (e) => {
     const row = hnd.closest('.row');
     const rows = [...row.parentElement.children].filter((x) => x.classList.contains('row'));
@@ -722,10 +762,10 @@ function dragHandle(list, i, redraw) {
 function rowTools(list, i, redraw, onDelete) {
   return [
     // ▲ and ▼ stay for screen readers and keyboards; touch drags.
-    h('button', { class: 'iconbtn sr', disabled: i === 0, 'aria-label': 'Move up', onclick: (e) => { anchorRow(e.currentTarget, -1); moveIn(list, i, -1); redraw(); } }, '▲'),
-    h('button', { class: 'iconbtn sr', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: (e) => { anchorRow(e.currentTarget, 1); moveIn(list, i, 1); redraw(); } }, '▼'),
+    h('button', { class: 'iconbtn sr', disabled: i === 0, 'aria-label': 'Move up', onclick: (e) => { anchorRow(e.currentTarget, -1); moveIn(list, i, -1); redraw(); } }, svgIcon('up')),
+    h('button', { class: 'iconbtn sr', disabled: i === list.length - 1, 'aria-label': 'Move down', onclick: (e) => { anchorRow(e.currentTarget, 1); moveIn(list, i, 1); redraw(); } }, svgIcon('down')),
     dragHandle(list, i, redraw),
-    h('button', { class: 'iconbtn del', 'aria-label': 'Delete', onclick: () => { if (onDelete) onDelete(); else list.splice(i, 1); redraw(); } }, '✕'),
+    h('button', { class: 'iconbtn del', 'aria-label': 'Delete', onclick: () => { if (onDelete) onDelete(); else list.splice(i, 1); redraw(); } }, svgIcon('close')),
   ];
 }
 
@@ -1052,14 +1092,14 @@ async function editDevice(id, preset) {
       } }), h('div', { class: 'sub' }, signalTag(c))),
       !isNew ? h('button', { class: 'iconbtn', title: 'Send it now', 'aria-label': 'Send', onclick: async () => {
         try { await api('POST', `devices/${id}/test`, { profile: d, command: c.Name }, { timeout: 60000 }); toast(`Sent ${c.Name}`); } catch (e) { showError(e); }
-      } }, '▷') : null,
+      } }, svgIcon('play')) : null,
       h('button', { class: 'iconbtn', 'aria-label': 'Edit', onclick: async () => {
         const n = await commandDialog(d, c, false);
         if (!n) return;
         if (n.Name !== c.Name) renameCommand(d, c.Name, n.Name);
         Object.assign(d.Commands[i], n);
         redraw();
-      } }, '✎'),
+      } }, svgIcon('edit')),
       ...rowTools(d.Commands, i, redraw, () => {
         const notes = removeCommand(d, c.Name);
         if (notes.length) toast(`Removed ${c.Name}: ${notes.join(', ')}`);
@@ -1139,7 +1179,7 @@ async function editDevice(id, preset) {
           h('div', { class: 'btns' },
             h('button', { class: 'btn small', onclick: () => { steps.push({ Command: pick('Power'), Seconds: 0, Hold: 0 }); redraw(); } }, '+ Command'),
             h('button', { class: 'btn small', onclick: () => { steps.push({ Command: '', Seconds: 1, Hold: 0 }); redraw(); } }, '+ Wait'),
-            isNew ? null : h('button', { class: 'btn small', onclick: () => tryPower(d, steps) }, '▷ Try')),
+            isNew ? null : h('button', { class: 'btn small', onclick: () => tryPower(d, steps) }, svgIcon('play'), 'Try')),
         ];
         if (!steps.some((x) => x.Command)) kids.push(h('p', { class: 'hint', style: 'color:var(--danger)' }, 'Add at least one command.'));
         return [h('h2', {}, title), ...kids];
@@ -1466,14 +1506,14 @@ async function editActivity(id, preset) {
             if (!m || !m.Input) fields.push(h('span', { class: 'sub', style: 'color:var(--danger);font-size:13px;align-self:center' }, 'Pick its input in Devices'));
           }
         }
-        const tryIt = isNew || s.Kind === STEP.wait ? null : h('button', { class: 'iconbtn try', 'aria-label': 'Try this step', title: 'Try this step now', onclick: () => trySteps([s]) }, '▷');
+        const tryIt = isNew || s.Kind === STEP.wait ? null : h('button', { class: 'iconbtn try', 'aria-label': 'Try this step', title: 'Try this step now', onclick: () => trySteps([s]) }, svgIcon('play'));
         return h('div', { class: 'row' }, h('span', { class: 'n' }, i + 1), h('div', { class: 'fields' }, fields), tryIt, ...rowTools(steps, i, redraw));
       })));
     }
     const add = (step) => { steps.push(step); redraw(); };
     const first = devNames()[0] || '';
     vv.append(h('div', { class: 'btns' },
-      isNew || !steps.length ? null : h('button', { class: 'btn small', onclick: () => trySteps(steps) }, '▷ Run all steps'),
+      isNew || !steps.length ? null : h('button', { class: 'btn small', onclick: () => trySteps(steps) }, svgIcon('play'), 'Run all steps'),
       h('button', { class: 'btn small', onclick: () => copySteps(steps) }, 'Copy steps from…')));
     vv.append(h('div', { class: 'btns' },
       h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.on, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Power on'),
@@ -1717,7 +1757,7 @@ function irSearch(query = '') {
             picked = await busy('Reading the codes…', () => api('POST', 'ir/fetch', e, { timeout: 60000 }));
             d.close();
           } catch (err) { showError(err); }
-        } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, e.name), h('div', { class: 'sub' }, `${e.type} · ${e.source}${e.model && !e.name.includes(e.model) ? ' · ' + e.model : ''}`)), h('span', { class: 'chev' }, '›')))),
+        } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, e.name), h('div', { class: 'sub' }, `${e.type} · ${e.source}${e.model && !e.name.includes(e.model) ? ' · ' + e.model : ''}`)), h('span', { class: 'chev' }, svgIcon('chev'))))),
         h('p', { class: 'hint' }, res.credits.join(' ')));
       } catch (err) { out.replaceChildren(h('p', { class: 'hint', style: 'color:var(--danger)' }, err.message)); }
     };
@@ -1750,7 +1790,7 @@ async function newDevice() {
         if (!n) return;
         const d = emptyDevice(); d.Name = n;
         editDevice(0, { profile: d, yaml: '' });
-      } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Blank IR device'), h('div', { class: 'sub' }, 'Add commands by code, or learn them after it is created')), h('span', { class: 'chev' }, '›')),
+      } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Blank IR device'), h('div', { class: 'sub' }, 'Add commands by code, or learn them after it is created')), h('span', { class: 'chev' }, svgIcon('chev'))),
       h('button', { class: 'row', onclick: async () => {
         const res = await irSearch();
         if (!res) return;
@@ -1760,15 +1800,15 @@ async function newDevice() {
         res.profile.Name = name;
         editDevice(0, res);
       } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Search codes online'),
-        h('div', { class: 'sub' }, 'Find the device by maker or model in Flipper-IRDB and irdb')), h('span', { class: 'chev' }, '›')),
+        h('div', { class: 'sub' }, 'Find the device by maker or model in Flipper-IRDB and irdb')), h('span', { class: 'chev' }, svgIcon('chev'))),
       h('button', { class: 'row', onclick: () => file.click() }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'File of IR codes'),
-        h('div', { class: 'sub' }, 'Flipper .ir, irdb .csv, SmartIR .json, LIRC, Girr, Pronto…')), h('span', { class: 'chev' }, '›')),
+        h('div', { class: 'sub' }, 'Flipper .ir, irdb .csv, SmartIR .json, LIRC, Girr, Pronto…')), h('span', { class: 'chev' }, svgIcon('chev'))),
       h('button', { class: 'row', onclick: async () => {
         const ta = h('textarea', { placeholder: 'device: My TV\nir: {protocol: NEC, system: 0x0004}\ncommands:\n  - {name: Power, code: 0x08}' });
         const ok = await dialog('Paste a profile', h('label', { class: 'field' }, h('span', {}, 'YAML'), ta), [{ label: 'Cancel', value: false }, { label: 'Next', value: true, cls: 'primary' }]);
         if (!ok) return;
         try { editDevice(0, await api('POST', 'parse', { yaml: ta.value })); } catch (e) { showError(e); }
-      } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Profile text (YAML)'), h('div', { class: 'sub' }, 'From sbx export, or written by hand')), h('span', { class: 'chev' }, '›'))),
+      } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, 'Profile text (YAML)'), h('div', { class: 'sub' }, 'From sbx export, or written by hand')), h('span', { class: 'chev' }, svgIcon('chev')))),
     file,
     names.length ? h('h2', {}, 'Templates') : null,
     names.length ? h('div', { class: 'list' }, names.map((n) => h('button', { class: 'row', onclick: async () => {
@@ -1779,7 +1819,7 @@ async function newDevice() {
         t.profile.Name = name;
         editDevice(0, t);
       } catch (e) { showError(e); }
-    } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, n.split('/').slice(-1)[0]), h('div', { class: 'sub' }, n)), h('span', { class: 'chev' }, '›')))) : null,
+    } }, h('div', { class: 'grow' }, h('div', { class: 'name' }, n.split('/').slice(-1)[0]), h('div', { class: 'sub' }, n)), h('span', { class: 'chev' }, svgIcon('chev'))))) : null,
     h('p', { class: 'hint' }, 'Bluetooth, Roku, Sonos, Hue and other network devices can be created from a profile; see sbx\'s hue, roku and sonos commands to make one.'));
 }
 
@@ -1923,7 +1963,7 @@ async function viewSettings() {
       const hubs = await api('GET', 'discover', undefined, { timeout: 15000 });
       if (!hubs.length) { found.replaceChildren(h('div', { class: 'banner warn', style: 'margin-top:12px' }, 'No hub answered. Close the Sofabaton app on every phone (a hub connected to it stays silent), check the hub is on, or type its address.')); return; }
       found.replaceChildren(h('div', { class: 'list', style: 'margin-top:12px' }, hubs.map((x) => h('button', { class: 'row', onclick: () => setHub(x.addr) },
-        h('div', { class: 'grow' }, h('div', { class: 'name' }, x.name), h('div', { class: 'sub' }, `${x.model} · ${x.addr}`)), h('span', { class: 'chev' }, '›')))));
+        h('div', { class: 'grow' }, h('div', { class: 'name' }, x.name), h('div', { class: 'sub' }, `${x.model} · ${x.addr}`)), h('span', { class: 'chev' }, svgIcon('chev'))))));
     } catch (e) { found.replaceChildren(); showError(e); }
   }
 
@@ -1942,4 +1982,5 @@ async function start() {
   route();
 }
 
+for (const a of document.querySelectorAll('#tabs a')) a.querySelector('.ti').append(svgIcon(a.dataset.tab));
 start();

@@ -58,7 +58,7 @@ func (s *Server) overlays() (map[string]overlaySaved, error) {
 		s.mu.Unlock()
 		return m, nil
 	}
-	data, err := os.ReadFile(f)
+	data, err := os.ReadFile(f) //nolint:gosec // G304: beside the server's own config, not from a request
 	if errors.Is(err, os.ErrNotExist) {
 		return m, nil
 	}
