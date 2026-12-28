@@ -7,6 +7,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Baton (app 0.7.0): a new look, with a scene and a light for each
+  activity (`webapp/static/art.js`), a remote drawn as one, and its own
+  icons.
 - Device power as sequences: a profile's `power: {on:, off:}` takes a
   command, as before, or a list of commands and waits
   (`on: [Power On, {wait: 3}, Power On]`) for a device that takes several
