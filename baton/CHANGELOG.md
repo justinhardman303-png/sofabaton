@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0
+
+- Keys are set on a picture of the remote: tap a button to choose what a
+  press and a hold of it do. Buttons with nothing set are outlined.
+- Each step of a sequence has an icon and a color for its kind, on a line
+  that joins them.
+- An icon and a color are picked from pictures, and an activity's devices
+  show their icons.
+
 ## 0.7.1
 
 - In the editors a row is moved by its left edge, away from Delete on the

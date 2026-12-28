@@ -511,6 +511,66 @@ async function viewOrder(which) {
 // ---------- remote ----------
 
 
+// bareLabel is what a key runs, without the device's name (for an
+// activity's key) or the key's own after it: "Soundbar: Night (Blue)" on
+// Blue is "Night".
+function bareLabel(t, btn, activity) {
+  const own = { 'Ch+': 'Ch Up', 'Ch-': 'Ch Down', 'Vol+': 'Vol Up', 'Vol-': 'Vol Down' }[btn] || btn;
+  const s = String(t || '').replace(activity ? /^[^:]+: / : '', '');
+  const m = s.match(/^(.+?)\s*\(([^()]+)\)$/);
+  return m && eqi(m[2], own) ? m[1] : s;
+}
+
+const PLAIN = /^(vol(ume)?(up|down)?|mute|back|return|home(page)?|menu|ok|enter|select|play|pause|playpause|rewind|fastforward|forward|ch(annel)?(up|down)?|power(on|off)?|exit|guide)$/i;
+
+// keyFace draws a key of the remote, with what it runs (k: short, long).
+// A key with only a hold shows it. What a key plainly does (Vol+ turning
+// the volume up) is not said again.
+function keyFace(btn, label, cls, k, activity) {
+  const press = k ? bareLabel(k.short, btn, activity) : '';
+  const hold = k && k.long ? bareLabel(k.long, btn, activity) : '';
+  const sub = press ? (PLAIN.test(press.replace(/[^a-z]/gi, '')) || eqi(press, btn) ? '' : press) : hold ? `Hold: ${hold}` : '';
+  const lamp = cls.includes('lamp');
+  return h('button', { class: `key ${cls} ${k ? '' : 'off'}`, type: 'button', 'aria-label': lamp || typeof label !== 'string' ? btn : null,
+    title: k ? (k.short || '') + (k.long ? ` (hold: ${k.long})` : '') : 'Nothing bound' },
+  lamp ? [h('span', { class: 'lens' }, label), h('span', { class: 'does' }, press ? h('span', {}, press) : null, hold ? h('small', {}, `Hold: ${hold}`) : null)]
+    : [label || btn, sub && !cls.includes('ok') && !cls.includes('arc') ? h('small', {}, sub) : null]);
+}
+
+// layKeys lays out the remote's keys on body: key makes one, has tells
+// which there are (a group with none is left out).
+function layKeys(body, key, has) {
+  const any = (...bs) => bs.some((b) => has(b));
+  if (any('Up', 'Down', 'Left', 'Right', 'OK')) {
+    body.append(h('div', { class: 'dial' },
+      h('div', { class: 'arcs' }, key('Up', svgIcon('up'), 'arc'), key('Right', svgIcon('right'), 'arc'), key('Left', svgIcon('left'), 'arc'), key('Down', svgIcon('down'), 'arc')),
+      key('OK', 'OK', 'ok')));
+  }
+  if (any('Back', 'Home', 'Menu', 'Exit', 'Guide', 'DVR')) {
+    body.append(h('div', { class: 'pad' }, key('Back', svgIcon('return')), key('Home', svgIcon('home')), key('Menu', svgIcon('menu'))));
+    const more = ['Exit', 'Guide', 'DVR'].filter((b) => has(b));
+    if (more.length) body.append(h('div', { class: 'pad even' }, more.map((b) => key(b))));
+  }
+  if (any('Vol+', 'Vol-', 'Mute', 'Ch+', 'Ch-')) {
+    body.append(h('div', { class: 'rocker' },
+      h('div', { class: 'pill' }, key('Vol+', svgIcon('plus')), h('span', {}, 'Vol'), key('Vol-', svgIcon('minus'))),
+      key('Mute', svgIcon('mute'), 'round'),
+      h('div', { class: 'pill' }, key('Ch+', svgIcon('up')), h('span', {}, 'Ch'), key('Ch-', svgIcon('down')))));
+  }
+  if (any('Rewind', 'Play', 'Pause', 'Forward')) {
+    body.append(h('div', { class: 'pad four' },
+      key('Rewind', svgIcon('rewind')), key('Play', svgIcon('play')), key('Pause', svgIcon('pause')), key('Forward', svgIcon('forward'))));
+  }
+  const colors = ['Red', 'Green', 'Yellow', 'Blue'];
+  if (any(...colors)) body.append(h('div', { class: 'pad two' }, colors.map((b) => key(b, '', `lamp ${b.toLowerCase()}`))));
+  const letters = ['A', 'B', 'C'];
+  if (any(...letters)) body.append(h('div', { class: 'pad one' }, letters.filter((b) => has(b)).map((b) => key(b, b, 'lamp letter'))));
+  if (any('1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', 'Enter')) {
+    body.append(h('details', { class: 'more' }, h('summary', {}, 'Number pad'), h('div', { class: 'inner' },
+      h('div', { class: 'pad' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '0', 'Enter'].map((b) => key(b))))));
+  }
+}
+
 async function viewRemote(id) {
   const v = frame({ title: '…', back: '#/activities', backLabel: 'Back' });
   skeleton(v, 5);
@@ -543,29 +603,10 @@ async function viewRemote(id) {
     }
   };
 
-  // bare is what a key runs, without the device's name or the key's own
-  // after it: "Soundbar: Night (Blue)" on Blue is "Night".
-  const bare = (t, btn) => {
-    const own = { 'Ch+': 'Ch Up', 'Ch-': 'Ch Down', 'Vol+': 'Vol Up', 'Vol-': 'Vol Down' }[btn] || btn;
-    const s = String(t || '').replace(r.activity ? /^[^:]+: / : '', '');
-    const m = s.match(/^(.+?)\s*\(([^()]+)\)$/);
-    return m && eqi(m[2], own) ? m[1] : s;
-  };
-  const PLAIN = /^(vol(ume)?(up|down)?|mute|back|return|home(page)?|menu|ok|enter|select|play|pause|playpause|rewind|fastforward|forward|ch(annel)?(up|down)?|power(on|off)?|exit|guide)$/i;
-
   // key makes a remote key; a key with nothing bound is shown dimmed.
   const key = (btn, label, cls = '') => {
     const k = keys.get(btn);
-    // A key with only a hold shows it, and a tap runs it too. What a key
-    // plainly does (Vol+ turning the volume up) is not said again.
-    const press = k ? bare(k.short, btn) : '';
-    const hold = k && k.long ? bare(k.long, btn) : '';
-    const sub = press ? (PLAIN.test(press.replace(/[^a-z]/gi, '')) || eqi(press, btn) ? '' : press) : hold ? `Hold: ${hold}` : '';
-    const lamp = cls.includes('lamp');
-    const el = h('button', { class: `key ${cls} ${k ? '' : 'off'}`, type: 'button', 'aria-label': lamp || typeof label !== 'string' ? btn : null,
-      title: k ? (k.short || '') + (k.long ? ` (hold: ${k.long})` : '') : 'Nothing bound' },
-    lamp ? [h('span', { class: 'lens' }, label), h('span', { class: 'does' }, press ? h('span', {}, press) : null, hold ? h('small', {}, `Hold: ${hold}`) : null)]
-      : [label || btn, sub && !cls.includes('ok') && !cls.includes('arc') ? h('small', {}, sub) : null]);
+    const el = keyFace(btn, label, cls, k, r.activity);
     if (!k) { el.disabled = true; return el; }
     // A hold runs the long press when there is one.
     let timer = null; let held = false;
@@ -595,35 +636,7 @@ async function viewRemote(id) {
     const pw = [['Power On', 'On'], ['Power', 'Power'], ['Power Off', 'Off']].filter(([b]) => keys.has(b));
     if (pw.length) body.append(h('div', { class: 'pad even' }, pw.map(([b, l]) => key(b, l, 'pw'))));
   }
-  const any = (...bs) => bs.some((b) => keys.has(b));
-  if (any('Up', 'Down', 'Left', 'Right', 'OK')) {
-    body.append(h('div', { class: 'dial' },
-      h('div', { class: 'arcs' }, key('Up', svgIcon('up'), 'arc'), key('Right', svgIcon('right'), 'arc'), key('Left', svgIcon('left'), 'arc'), key('Down', svgIcon('down'), 'arc')),
-      key('OK', 'OK', 'ok')));
-  }
-  if (any('Back', 'Home', 'Menu', 'Exit', 'Guide', 'DVR')) {
-    body.append(h('div', { class: 'pad' }, key('Back', svgIcon('return')), key('Home', svgIcon('home')), key('Menu', svgIcon('menu'))));
-    const more = ['Exit', 'Guide', 'DVR'].filter((b) => keys.has(b));
-    if (more.length) body.append(h('div', { class: 'pad even' }, more.map((b) => key(b))));
-  }
-  if (any('Vol+', 'Vol-', 'Mute', 'Ch+', 'Ch-')) {
-    body.append(h('div', { class: 'rocker' },
-      h('div', { class: 'pill' }, key('Vol+', svgIcon('plus')), h('span', {}, 'Vol'), key('Vol-', svgIcon('minus'))),
-      key('Mute', svgIcon('mute'), 'round'),
-      h('div', { class: 'pill' }, key('Ch+', svgIcon('up')), h('span', {}, 'Ch'), key('Ch-', svgIcon('down')))));
-  }
-  if (any('Rewind', 'Play', 'Pause', 'Forward')) {
-    body.append(h('div', { class: 'pad four' },
-      key('Rewind', svgIcon('rewind')), key('Play', svgIcon('play')), key('Pause', svgIcon('pause')), key('Forward', svgIcon('forward'))));
-  }
-  const colors = ['Red', 'Green', 'Yellow', 'Blue'];
-  if (any(...colors)) body.append(h('div', { class: 'pad two' }, colors.map((b) => key(b, '', `lamp ${b.toLowerCase()}`))));
-  const letters = ['A', 'B', 'C'];
-  if (any(...letters)) body.append(h('div', { class: 'pad one' }, letters.filter((b) => keys.has(b)).map((b) => key(b, b, 'lamp letter'))));
-  if (any('1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', 'Enter')) {
-    body.append(h('details', { class: 'more' }, h('summary', {}, 'Number pad'), h('div', { class: 'inner' },
-      h('div', { class: 'pad' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '0', 'Enter'].map((b) => key(b))))));
-  }
+  layKeys(body, key, (b) => keys.has(b));
   if (body.childNodes.length) box.append(body);
   if (!r.keys.length) {
     box.append(h('div', { class: 'banner' }, 'No keys are set up for this ' + (r.activity ? 'activity' : 'device') + ' yet. Tap Edit to assign them.'));
@@ -691,14 +704,51 @@ function selectEl(options, value, onchange, attrs = {}) {
   return s;
 }
 
-function lookRows(draft, kindLabel) {
+// lookRows are an entity's icon and color, each chosen from pictures.
+function lookRows(draft) {
   const m = S.meta;
+  const row = (what, field, list, show) => {
+    const el = h('button', { class: 'row look', type: 'button' });
+    const draw = () => {
+      const cur = list.find((x) => x.id === (draft[field] || 0));
+      el.replaceChildren(h('span', { class: 'grow' }, what), cur ? h('span', { class: 'val' }, cur.name) : h('span', { class: 'val' }, 'Not chosen'), cur ? show(cur) : '', h('span', { class: 'chev' }, svgIcon('chev')));
+    };
+    el.addEventListener('click', async () => {
+      let sel = draft[field] || 0;
+      const grid = h('div', { class: 'picks' }, list.map((x) => h('button', { type: 'button', class: x.id === sel ? 'on' : '', 'aria-pressed': String(x.id === sel), title: x.name, onclick: (e) => {
+        sel = x.id;
+        for (const b of grid.children) { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+      } }, show(x), h('small', {}, x.name))));
+      if ((await dialog(`${what} on the remote`, grid, [{ label: 'Cancel', value: false }, { label: 'Done', value: true, cls: 'primary' }])) !== true) return;
+      draft[field] = sel;
+      draw();
+    });
+    draw();
+    return el;
+  };
   return [
-    h('div', { class: 'row' }, h('label', {}, 'Icon'), selectEl([{ value: '0', label: 'Keep' }, ...m.icons.map((i) => ({ value: String(i.id), label: i.name }))],
-      String(draft.Icon || 0), (x) => { draft.Icon = +x; })),
-    h('div', { class: 'row' }, h('label', {}, 'Color'), selectEl([{ value: '0', label: 'Keep' }, ...m.colors.map((c) => ({ value: String(c.id), label: c.name }))],
-      String(draft.Color || 0), (x) => { draft.Color = +x; })),
+    row('Icon', 'Icon', m.icons, (i) => iconFor(i.id, i.name.slice(0, 2))),
+    row('Color', 'Color', m.colors, (c) => h('span', { class: 'swatch', style: `background:${c.rgb}` })),
   ];
+}
+
+// The kinds of step, each with its icon and color.
+const STEP_LOOK = { on: 'power', off: 'power', input: 'input', cmd: 'send', wait: 'clock', fav: 'star' };
+
+// stepMark is a step's icon, on the line that joins a sequence's steps.
+function stepMark(kind) {
+  return h('span', { class: `mark ${kind}` }, svgIcon(STEP_LOOK[kind]));
+}
+
+function addStep(kind, label, onclick) {
+  return h('button', { class: `btn small addstep ${kind}`, onclick }, svgIcon(STEP_LOOK[kind]), label);
+}
+
+// showTab brings an editor's open tab into view on a narrow screen.
+function showTab(v) {
+  const seg = v.querySelector('.seg');
+  const on = seg && seg.querySelector('.on');
+  if (on) seg.scrollLeft = on.offsetLeft - (seg.clientWidth - on.offsetWidth) / 2;
 }
 
 // moveIn moves list[i] by d places.
@@ -1000,6 +1050,7 @@ async function editDevice(id, preset) {
         draw(true);
       },
     }, l))));
+    showTab(vv);
     ({ basics, commands, keys, power, macros, yaml })[st.tab](vv, d);
   };
 
@@ -1132,7 +1183,7 @@ async function editDevice(id, preset) {
     { group: 'Commands', options: d.Commands.map((c) => ({ value: c.Name, label: c.Name })) },
     ...(d.Macros && d.Macros.length ? [{ group: 'Macros', options: d.Macros.map((m) => ({ value: m.Name, label: m.Name })) }] : [])];
 
-  const keys = (vv, d) => keyGrid(vv, d.Buttons, cmdOptions(d));
+  const keys = (vv, d) => keyGrid(vv, d.Buttons, cmdOptions(d), false);
 
   const inputOptions = (d) => [
     ...(st.own.length ? [{ group: 'Inputs from the Sofabaton app', options: st.own.map((x) => ({ value: x, label: x })) }] : cmdOptions(d).slice(1, 2))];
@@ -1166,8 +1217,8 @@ async function editDevice(id, preset) {
     } else {
       const seq = (title, steps) => {
         const kids = [
-          h('div', { class: 'list steps' }, steps.map((s, i) => h('div', { class: 'row' },
-            h('span', { class: 'n' }, i + 1),
+          h('div', { class: 'list steps' }, steps.map((s, i) => h('div', { class: 'row step' },
+            stepMark(s.Command ? 'cmd' : 'wait'),
             h('div', { class: 'fields' },
               selectEl([{ value: 'cmd', label: 'Send' }, { value: 'wait', label: 'Wait' }], s.Command ? 'cmd' : 'wait', (x) => {
                 if (x === 'wait') { s.Command = ''; s.Seconds = 1; s.Hold = 0; } else { s.Command = pick('Power'); s.Seconds = 0; } redraw();
@@ -1177,8 +1228,8 @@ async function editDevice(id, preset) {
               s.Command !== '' ? null : h('span', { class: 'sub', style: 'flex:0 0 auto;align-self:center;color:var(--muted)' }, 'sec')),
             ...rowTools(steps, i, redraw)))),
           h('div', { class: 'btns' },
-            h('button', { class: 'btn small', onclick: () => { steps.push({ Command: pick('Power'), Seconds: 0, Hold: 0 }); redraw(); } }, '+ Command'),
-            h('button', { class: 'btn small', onclick: () => { steps.push({ Command: '', Seconds: 1, Hold: 0 }); redraw(); } }, '+ Wait'),
+            addStep('cmd', 'Add command', () => { steps.push({ Command: pick('Power'), Seconds: 0, Hold: 0 }); redraw(); }),
+            addStep('wait', 'Add wait', () => { steps.push({ Command: '', Seconds: 1, Hold: 0 }); redraw(); }),
             isNew ? null : h('button', { class: 'btn small', onclick: () => tryPower(d, steps) }, svgIcon('play'), 'Try')),
         ];
         if (!steps.some((x) => x.Command)) kids.push(h('p', { class: 'hint', style: 'color:var(--danger)' }, 'Add at least one command.'));
@@ -1194,7 +1245,7 @@ async function editDevice(id, preset) {
         h('div', { class: 'row' }, h('label', {}, 'Switches inputs'), selectEl([{ value: 'keep', label: 'Leave as is' }, { value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
           inputs == null ? 'keep' : inputs.length ? 'yes' : 'no', (x) => { d.Inputs = x === 'keep' ? null : x === 'no' ? [] : (d.Inputs && d.Inputs.length ? d.Inputs : []); if (x === 'yes' && !d.Inputs.length && d.Commands.length) d.Inputs.push(d.Commands[0].Name); redraw(); }))),
       inputs && inputs.length ? h('div', { class: 'list steps', style: 'margin-top:10px' }, inputs.map((x, i) => h('div', { class: 'row' },
-        h('span', { class: 'n' }, i + 1),
+        stepMark('input'),
         h('div', { class: 'fields' }, selectEl(inputOptions(d), x, (y) => { inputs[i] = y; })),
         ...rowTools(inputs, i, redraw)))) : null,
       inputs && inputs.length ? h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: () => { inputs.push(st.own.length ? (st.own.find((x) => !inputs.includes(x)) || st.own[0]) : (d.Commands[0] ? d.Commands[0].Name : '')); redraw(); } }, '+ Add input')) : null,
@@ -1215,8 +1266,8 @@ async function editDevice(id, preset) {
         if (!d.Macros.length) d.Macros = original.Macros == null ? null : [];
         redraw();
       } }, 'Delete')));
-      vv.append(h('div', { class: 'list steps' }, m.Steps.map((s, i) => h('div', { class: 'row' },
-        h('span', { class: 'n' }, i + 1),
+      vv.append(h('div', { class: 'list steps' }, m.Steps.map((s, i) => h('div', { class: 'row step' },
+        stepMark(s.Command ? 'cmd' : 'wait'),
         h('div', { class: 'fields' },
           selectEl([{ value: 'cmd', label: 'Send' }, { value: 'wait', label: 'Wait' }], s.Command ? 'cmd' : 'wait', (x) => {
             if (x === 'wait') { s.Command = ''; s.Seconds = 1; } else { s.Command = d.Commands[0] ? d.Commands[0].Name : ''; s.Seconds = 0; } redraw();
@@ -1225,8 +1276,8 @@ async function editDevice(id, preset) {
             : h('input', { type: 'number', min: 1, max: 254, value: s.Seconds || 1, onchange: (e) => { s.Seconds = Math.max(1, Math.min(254, +e.target.value || 1)); } })),
         ...rowTools(m.Steps, i, redraw)))));
       vv.append(h('div', { class: 'btns' },
-        h('button', { class: 'btn small', onclick: () => { m.Steps.push({ Command: d.Commands[0] ? d.Commands[0].Name : '', Seconds: 0, Hold: 0 }); redraw(); } }, '+ Command'),
-        h('button', { class: 'btn small', onclick: () => { m.Steps.push({ Command: '', Seconds: 1, Hold: 0 }); redraw(); } }, '+ Wait')));
+        addStep('cmd', 'Add command', () => { m.Steps.push({ Command: d.Commands[0] ? d.Commands[0].Name : '', Seconds: 0, Hold: 0 }); redraw(); }),
+        addStep('wait', 'Add wait', () => { m.Steps.push({ Command: '', Seconds: 1, Hold: 0 }); redraw(); })));
     }
     vv.append(h('div', { class: 'btns' }, h('button', { class: 'btn primary small', onclick: async () => {
       const n = await promptBox('New macro', 'Name', '', 'Add');
@@ -1243,40 +1294,52 @@ async function editDevice(id, preset) {
   draw();
 }
 
-// keyGrid edits a keymap: every key of the remote, with what a press and
-// a hold run.
-function keyGrid(vv, buttons, options) {
-  vv.append(h('p', { class: 'hint', style: 'margin:0 4px 10px' }, 'What each key of the remote runs when pressed, and when held. Either can be left empty: a key can do something only when held.'));
-  const groups = [
-    ['Power', ['Power', 'Power On', 'Power Off']],
-    ['Navigation', ['Up', 'Down', 'Left', 'Right', 'OK', 'Back', 'Home', 'Menu', 'Exit', 'Guide', 'DVR']],
-    ['Volume & channel', ['Vol+', 'Vol-', 'Mute', 'Ch+', 'Ch-']],
-    ['Playback', ['Rewind', 'Play', 'Pause', 'Forward']],
-    ['Colors', ['Red', 'Green', 'Yellow', 'Blue']],
-    ['Numbers & letters', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', 'Enter', 'A', 'B', 'C']],
-  ];
+// keyGrid edits a keymap on a picture of the remote: tapping a key asks
+// what a press and a hold of it run.
+function keyGrid(vv, buttons, options, activity) {
   const known = new Set(S.meta.buttons.map((b) => b.name));
-  for (const [title, names] of groups) {
-    const list = h('div', { class: 'list keygrid' });
-    for (const b of names.filter((n) => known.has(n))) {
-      const k = buttons[b];
-      const row = h('div', { class: 'row', style: 'flex-wrap:wrap' }, h('label', {}, b),
-        selectEl([{ value: '', label: 'Press: nothing' }, ...options.slice(1)], k ? k.Short : '', (x) => set(x, null)));
-      // Press and hold are each optional: a key can run something on a
-      // hold only (the lights on the colors, say).
-      const set = (short, long) => {
-        const cur = buttons[b] || { Short: '', Long: '' };
-        const next = { Short: short == null ? cur.Short : short, Long: long == null ? cur.Long || '' : long };
-        if (!next.Short && !next.Long) delete buttons[b]; else buttons[b] = next;
-      };
-      const holdSel = selectEl([{ value: '', label: 'nothing' }, ...options.slice(1)], k ? k.Long || '' : '', (x) => set(null, x));
-      holdSel.style.fontSize = '13px';
-      row.append(h('div', { style: 'flex-basis:100%;display:flex;justify-content:flex-end;align-items:center;gap:6px' },
-        h('span', { style: 'font-size:13px;color:var(--muted)' }, 'Hold'), holdSel));
-      list.append(row);
+  const names = { 'Vol+': 'Volume up', 'Vol-': 'Volume down', 'Ch+': 'Channel up', 'Ch-': 'Channel down', '-': 'Dash' };
+  const body = h('div', { class: 'handset editing' });
+  let padOpen = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', 'Enter'].some((b) => buttons[b]);
+
+  const edit = async (btn) => {
+    const cur = buttons[btn] || { Short: '', Long: '' };
+    // Press and hold are each optional: a key can run something on a
+    // hold only (the lights on the colors, say).
+    let short = cur.Short || ''; let long = cur.Long || '';
+    const pick = (v, set) => selectEl([{ value: '', label: 'Nothing' }, ...options.slice(1)], v, set);
+    const res = await dialog(names[btn] || (/^[A-C0-9]$/.test(btn) ? `Key ${btn}` : btn), h('div', {},
+      h('label', { class: 'field' }, h('span', {}, 'When pressed'), pick(short, (x) => { short = x; })),
+      h('label', { class: 'field' }, h('span', {}, 'When held'), pick(long, (x) => { long = x; }))), [
+      ...(buttons[btn] ? [{ label: 'Clear', value: 'clear', cls: 'danger' }] : []),
+      { label: 'Cancel', value: null }, { label: 'Done', value: 'ok', cls: 'primary' }]);
+    if (!res) return;
+    if (res === 'clear' || (!short && !long)) delete buttons[btn]; else buttons[btn] = { ...cur, Short: short, Long: long };
+    draw();
+    const again = [...body.querySelectorAll('.key')].find((el) => el.dataset.key === btn);
+    if (again) again.focus({ preventScroll: true });
+  };
+  const key = (btn, label, cls = '') => {
+    if (!known.has(btn)) return h('span');
+    const b = buttons[btn];
+    const el = keyFace(btn, label, cls, b ? { short: b.Short, long: b.Long } : null, activity);
+    el.dataset.key = btn;
+    if (!b) {
+      el.title = 'Nothing set: tap to choose';
+      const does = el.querySelector('.does');
+      if (does) does.append(h('small', {}, 'Not set'));
     }
-    vv.append(h('h2', {}, title), list);
-  }
+    el.addEventListener('click', () => edit(btn));
+    return el;
+  };
+  const draw = () => {
+    body.replaceChildren(h('div', { class: 'pad even' }, key('Power On', 'On'), key('Power', 'Power'), key('Power Off', 'Off')));
+    layKeys(body, key, (b) => known.has(b));
+    const pad = body.querySelector('details');
+    if (pad) { pad.open = padOpen; pad.addEventListener('toggle', () => { padOpen = pad.open; }); }
+  };
+  draw();
+  vv.append(h('p', { class: 'hint center' }, 'Tap a button to choose what it does. Faded ones do nothing yet.'), body);
 }
 
 // ---------- activity editor ----------
@@ -1341,7 +1404,7 @@ async function editActivity(id, preset) {
   const back = isNew ? '#/activities' : `#/remote/${id}`;
   const v = frame({ title: isNew ? 'New activity' : 'Edit activity', back, backLabel: 'Cancel', tab: 'activities' });
   skeleton(v, 6);
-  let view; let infos; let allDevices = [];
+  let view; let infos; const allDevices = []; const devIcon = new Map();
   try {
     await loadMeta();
     view = preset || await api('GET', `activities/${id}/profile`, undefined, { timeout: 120000 });
@@ -1350,7 +1413,7 @@ async function editActivity(id, preset) {
     infos = {};
     for (const [n, x] of Object.entries(view.devices || {})) infos[n] = { commands: x.commands.map((label) => ({ label })), inputs: x.inputs };
     await namesFor(infos, view.profile.Devices.map((m) => m.Device));
-    allDevices = (await loadOverview()).devices.map((d) => d.name);
+    for (const d of (await loadOverview()).devices) { allDevices.push(d.name); devIcon.set(d.name.toLowerCase(), d.icon); }
   } catch (e) { errorView(v, e, () => editActivity(id, preset)); return; }
   const original = clone(view.profile);
   const st = { a: clone(view.profile), yaml: view.yaml, yamlDirty: false, tab: isNew ? 'devices' : 'start' };
@@ -1398,6 +1461,7 @@ async function editActivity(id, preset) {
     const a = st.a;
     const vv = frame({ title: isNew ? 'New activity' : a.Name || 'Edit activity', back, backLabel: 'Cancel', tab: 'activities', keepScroll: true,
       right: [h('button', { class: 'bar-btn strong', onclick: save }, isNew ? 'Create' : 'Save')] });
+    $('#app').style.setProperty('--tint', tintOf({ name: a.Name, icon: a.Icon }));
     const tabs = [['devices', 'Devices'], ['start', 'Start'], ['stop', 'Stop'], ['keys', 'Keys'], ['macros', 'Macros'], ['basics', 'More'], ['yaml', 'Text']];
     vv.append(h('div', { class: 'seg' }, tabs.map(([t, l]) => h('button', {
       class: st.tab === t ? 'on' : '',
@@ -1409,8 +1473,9 @@ async function editActivity(id, preset) {
         st.tab = t; draw(true);
       },
     }, l))));
+    showTab(vv);
     ({
-      devices, keys: (x) => { keyGrid(x, a.Buttons, targetOptions()); x.append(h('div', { class: 'btns' }, h('button', { class: 'btn small', onclick: copyKeys }, 'Copy keys from…'))); },
+      devices, keys: (x) => { keyGrid(x, a.Buttons, targetOptions(), true); x.append(h('div', { class: 'btns center' }, h('button', { class: 'btn small', onclick: copyKeys }, 'Copy keys from…'))); },
       start: (x) => sequence(x, a.PowerOn, 'Start sequence', 'Runs when the activity starts, in order.'),
       stop: (x) => sequence(x, a.PowerOff, 'Stop sequence', 'Runs when the activity stops, or another one starts.'),
       macros, basics, yaml: (x) => yamlEditor(x, st, async (text) => { if (await useYAML(text)) toast('Profile updated: review the other tabs, then Save.'); }),
@@ -1423,6 +1488,7 @@ async function editActivity(id, preset) {
     vv.append(h('div', { class: 'list' }, a.Devices.map((m, i) => {
       const ins = info(m.Device).inputs;
       return h('div', { class: 'row', style: 'flex-wrap:wrap' },
+        iconFor(devIcon.get(m.Device.toLowerCase()), m.Device.slice(0, 1)),
         h('div', { class: 'grow name' }, m.Device),
         ...rowTools(a.Devices, i, redraw, () => removeMember(a, m.Device)),
         h('div', { style: 'flex-basis:100%;display:flex;gap:8px;align-items:center' }, h('span', { class: 'sub', style: 'color:var(--muted);font-size:13px' }, 'Input'),
@@ -1507,7 +1573,7 @@ async function editActivity(id, preset) {
           }
         }
         const tryIt = isNew || s.Kind === STEP.wait ? null : h('button', { class: 'iconbtn try', 'aria-label': 'Try this step', title: 'Try this step now', onclick: () => trySteps([s]) }, svgIcon('play'));
-        return h('div', { class: 'row' }, h('span', { class: 'n' }, i + 1), h('div', { class: 'fields' }, fields), tryIt, ...rowTools(steps, i, redraw));
+        return h('div', { class: 'row step' }, stepMark(['cmd', 'wait', 'on', 'off', 'input'][s.Kind]), h('div', { class: 'fields' }, fields), tryIt, ...rowTools(steps, i, redraw));
       })));
     }
     const add = (step) => { steps.push(step); redraw(); };
@@ -1515,12 +1581,12 @@ async function editActivity(id, preset) {
     vv.append(h('div', { class: 'btns' },
       isNew || !steps.length ? null : h('button', { class: 'btn small', onclick: () => trySteps(steps) }, svgIcon('play'), 'Run all steps'),
       h('button', { class: 'btn small', onclick: () => copySteps(steps) }, 'Copy steps from…')));
-    vv.append(h('div', { class: 'btns' },
-      h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.on, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Power on'),
-      h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.off, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Power off'),
-      h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.command, Device: first, Command: cmdNames(first)[0] || '', Seconds: 0, Hold: 0 }) }, '+ Command'),
-      h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.input, Device: first, Command: '', Seconds: 0, Hold: 0 }) }, '+ Input'),
-      h('button', { class: 'btn small', onclick: () => add({ Kind: STEP.wait, Device: '', Command: '', Seconds: 1, Hold: 0 }) }, '+ Wait')));
+    vv.append(h('h3', {}, 'Add a step'), h('div', { class: 'btns' },
+      addStep('on', 'Power on', () => add({ Kind: STEP.on, Device: first, Command: '', Seconds: 0, Hold: 0 })),
+      addStep('off', 'Power off', () => add({ Kind: STEP.off, Device: first, Command: '', Seconds: 0, Hold: 0 })),
+      addStep('cmd', 'Command', () => add({ Kind: STEP.command, Device: first, Command: cmdNames(first)[0] || '', Seconds: 0, Hold: 0 })),
+      addStep('input', 'Input', () => add({ Kind: STEP.input, Device: first, Command: '', Seconds: 0, Hold: 0 })),
+      addStep('wait', 'Wait', () => add({ Kind: STEP.wait, Device: '', Command: '', Seconds: 1, Hold: 0 }))));
   };
 
   // trySteps runs steps now, as they are in the editor, before saving.
@@ -1681,7 +1747,7 @@ async function editActivity(id, preset) {
     vv.append(h('h2', {}, 'Favorites'), h('p', { class: 'hint', style: 'margin:0 4px 10px' }, 'Commands on the remote\'s list for this activity.'));
     const favs = a.Favorites || [];
     if (favs.length) {
-      vv.append(h('div', { class: 'list steps' }, favs.map((f, i) => h('div', { class: 'row' },
+      vv.append(h('div', { class: 'list steps' }, favs.map((f, i) => h('div', { class: 'row' }, stepMark('fav'),
         h('div', { class: 'fields' }, selectEl(targetOptions('', false).slice(1), f, (x) => { favs[i] = x; })),
         ...rowTools(favs, i, () => { a.Favorites = favs.length ? favs : (original.Favorites == null ? null : []); redraw(); })))));
     }

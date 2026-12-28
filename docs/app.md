@@ -58,7 +58,7 @@ App store › ⋮ › Repositories, add `https://github.com/justinhardman303-png
 - **Editing a device**: name, brand, category, icon and color; its IR
   protocol; commands (add by code, descriptor, raw data or HTTP request,
   learn from another remote, rename, reorder, delete, send to try); the
-  remote's keys (press and hold); power on and off; inputs; macros; and
+  remote's keys (press and hold), on a picture of it; power on and off; inputs; macros; and
   the whole profile as text.
 - **Editing an activity**: its devices and the input each is switched to;
   its start and stop sequences (power on, power off, switch input, send a
